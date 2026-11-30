@@ -1,5 +1,15 @@
 # FrogLib
 
+## 1.20.0
+
+For FrogFrames 0.1.4, FrogPlates 0.3.4 and XIVPlates 0.6.1.
+
+- Plates (module 7): AuraSettings no longer writes the game's nameplate debuff settings while you play. Blizzard caches those settings (CVarCallbackRegistry), and a write from an addon fills the cache under that addon's taint, so every plate set up afterwards ran tainted and errored on its secret health (CompactUnitFrame_UpdateHealPrediction). It notes what the skin wants and writes it at PLAYER_LOGOUT (a reload too), when the cache goes with the session. It returns true when the skin's wish just changed and the game's settings differ, so the skin can ask for a reload.
+- Media: the Frog bar textures (Matte, Soft, Grain, Satin, Inset, Brushed, Stripes and the four Dark ones) come with FrogLib now (Media\Bars), so every Frog Wizard addon offers them under "Frog" without FrogUI. New Media.Bar(name) gives one's path, and Media.Fix(path) turns a setting saved with FrogUI's copy into FrogLib's.
+- Media: MicroArt(name, state) gives a Classic micro button's art: the game's own, or for the three Forever changed (Main Menu, Socials, Quest) the originals in Media\Micro, from the Anniversary client (_tools/make_classic_micro.py).
+- Unit: the coloured level follows the game's own target frame: the effective level (what a level-scaled player is), a skull on a corpse, the difficulty colour only on something you can attack, and gold on friendly NPCs and players (they were coloured by difficulty).
+- Unit: new Unit.DifficultyColor(unit, level), the red/orange/yellow/green/grey for how hard a unit is for you: the game's own answer first, then worked out from the levels with Classic's rules and colours when its helpers or colour table are missing. Unit.Level uses it.
+
 ## 1.19.0
 
 For StatSheet and FrogProt.

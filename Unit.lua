@@ -2,8 +2,9 @@
 -- (FrogLib.Text) for it. Anything here may come back secret: it's only handed on (to a widget, or
 -- SetFormattedText through the templates), never tested.
 
-local Unit = FrogLib:Module("Unit", 5) -- 2: IsPlayer; secret checks first; 3: the pet's happiness and care; 4: opts.values;
--- 5: InRange, Status
+local Unit = FrogLib:Module("Unit", 7) -- 2: IsPlayer; secret checks first; 3: the pet's happiness and care; 4: opts.values;
+-- 5: InRange, Status; 6: Level as the game's target frame (effective level, skull on corpses, colour only if attackable);
+-- 7: DifficultyColor
 if not Unit then return end
 
 local issecret, Safe = FrogLib.issecret, FrogLib.Safe
@@ -23,19 +24,65 @@ function Unit.Name(unit)
     return (UnitName(unit))
 end
 
--- The level as text ("60"), "??" when it's too high to show. opts.color: in the colour for how hard
--- it is for you, a skull for too high, as the game's target frame (your own level stays plain).
+-- The level as text ("60"), "??" when it's too high to show. opts.color: as the game's target frame
+-- (TargetFrameMixin:CheckLevel): the effective level, a skull for a corpse or one too high, the colour for
+-- how hard it is for you only on something you can attack, gold on everything else (your own level plain).
+-- A secret level passes through as it is; a secret corpse or attackable reads as no.
+local GOLD = { r = 1, g = 0.82, b = 0 }
+
+-- Classic's own difficulty colours, for when the game's table or its helpers are missing.
+local DIFFICULTY = {
+    impossible = { r = 1, g = 0.1, b = 0.1 }, verydifficult = { r = 1, g = 0.5, b = 0.25 },
+    difficult = { r = 1, g = 0.82, b = 0 }, standard = { r = 0.25, g = 0.75, b = 0.25 },
+    trivial = { r = 0.5, g = 0.5, b = 0.5 },
+}
+local BY_ENUM = { [0] = "trivial", "standard", "difficult", "verydifficult", "impossible" } -- RelativeContentDifficulty
+
+local function Colour(key)
+    local own = QuestDifficultyColors and QuestDifficultyColors[key]
+    return (type(own) == "table" and own.r and own) or DIFFICULTY[key]
+end
+
+-- The colour for how hard a unit (of the given level, or its own) is for you: red, orange, yellow, green or grey.
+-- Asks the game first (as its target frame does), then works it out from the levels as Classic did.
+function Unit.DifficultyColor(unit, level)
+    local get = C_PlayerInfo and C_PlayerInfo.GetContentDifficultyCreatureForPlayer
+    if get and unit then
+        local ok, difficulty = pcall(get, unit)
+        local key = ok and BY_ENUM[Safe(difficulty)]
+        if key then return Colour(key) end
+    end
+    level = level or Safe(UnitEffectiveLevel and UnitEffectiveLevel(unit) or UnitLevel(unit))
+    local mine = Safe(UnitEffectiveLevel and UnitEffectiveLevel("player") or UnitLevel("player"))
+    if type(level) ~= "number" or type(mine) ~= "number" then return Colour("difficult") end
+    if level <= 0 then return Colour("impossible") end
+    local diff = level - mine
+    if diff >= 5 then return Colour("impossible") end
+    if diff >= 3 then return Colour("verydifficult") end
+    if diff >= -4 then return Colour("difficult") end
+    local ok, range = pcall(UnitQuestTrivialLevelRange or error, "player")
+    range = ok and Safe(range) or nil
+    if type(range) ~= "number" then -- green down to one above Classic's grey level
+        local grey = mine <= 5 and 0 or mine <= 39 and (mine - math.floor(mine / 10) - 5)
+            or mine <= 59 and (mine - math.floor(mine / 5) - 1) or mine - 9
+        range = mine - grey - 1
+    end
+    return Colour(-diff <= range and "standard" or "trivial")
+end
+
 function Unit.Level(unit, opts)
-    local level = UnitLevel(unit)
+    local level = UnitEffectiveLevel and UnitEffectiveLevel(unit) or UnitLevel(unit)
     if issecret(level) then return level end
     local colored = opts and opts.color
     if colored and UnitIsUnit and Safe(UnitIsUnit(unit, "player")) then colored = false end
+    if colored and Safe(UnitIsCorpse(unit)) then return Unit.SKULL end
     if type(level) ~= "number" or level <= 0 then return colored and Unit.SKULL or "??" end
-    if colored and GetCreatureDifficultyColor then
-        local color = GetCreatureDifficultyColor(level)
-        if color then return Color.Wrap(tostring(level), color.r, color.g, color.b) end
+    if not colored then return tostring(level) end
+    local color = GOLD
+    if Safe(UnitCanAttack("player", unit)) then
+        color = Unit.DifficultyColor(unit, level)
     end
-    return tostring(level)
+    return Color.Wrap(tostring(level), color.r, color.g, color.b)
 end
 
 -- Ours from the two numbers, when the game can't work it out (an older client).

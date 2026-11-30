@@ -2,8 +2,9 @@
 -- letters the client's language needs. An addon's own fonts are listed as "Bundled"; then Frog, the
 -- game's own, EllesmereUI's and anything shared through LibSharedMedia, built fresh each time.
 
-local Media = FrogLib:Module("Media", 5) -- 2: Usable; 3: the "SHADOW" outline; 4: ForClient; 5: SetNameFont,
--- one retry timer per font string
+local ADDON = ...
+local Media = FrogLib:Module("Media", 6) -- 2: Usable; 3: the "SHADOW" outline; 4: ForClient; 5: SetNameFont,
+-- one retry timer per font string; 6: the Frog bar textures (Media\Bars), Bar and Fix, MicroArt (Media\Micro)
 if not Media then return end
 
 local GROUPS = { "Bundled", "Frog", "Blizzard", "EllesmereUI", "Shared media" }
@@ -32,6 +33,45 @@ function Media.Register(kind, name, path)
         if entry.path == path then return end
     end
     list[#list + 1] = { name = name, path = path }
+end
+
+-- The Frog bar textures (flat and matte, made for Frog Wizard's addons; first FrogUI's), from this copy's Media\Bars:
+-- listed by every addon as "Frog", whichever of them are loaded.
+local HOME = (ADDON == "FrogLib" and "Interface\\AddOns\\FrogLib\\"
+    or ("Interface\\AddOns\\" .. ADDON .. "\\Libs\\FrogLib\\")) .. "Media\\"
+local BARS = HOME .. "Bars\\"
+
+-- The Classic micro button art: the game's own file, except the three Forever changed (Main Menu became a red
+-- question mark, Socials a guild banner, Quest a gold exclamation mark), whose originals are in Media\Micro (from
+-- the Anniversary client: _tools\make_classic_micro.py). name: Character, Spellbook, Quest...; state: Up, Down,
+-- Disabled.
+local ORIGINAL_MICRO = { MainMenu = true, Socials = true, Quest = true }
+function Media.MicroArt(name, state)
+    if name == "Character" then return "Interface\\Buttons\\UI-MicroButtonCharacter-" .. state end
+    if ORIGINAL_MICRO[name] then return HOME .. "Micro\\Micro-" .. name .. "-" .. state .. ".tga" end
+    return "Interface\\Buttons\\UI-MicroButton-" .. name .. "-" .. state
+end
+Media.BARS = { "Matte", "Soft", "Grain", "Satin", "Inset", "Brushed", "Stripes",
+    "Dark Matte", "Dark Soft", "Dark Grain", "Dark Inset" }
+local isBar = {}
+for _, name in ipairs(Media.BARS) do isBar[name:lower()] = name end
+
+-- The path of one of them by name ("Matte").
+function Media.Bar(name) return BARS .. name .. ".tga" end
+
+for _, name in ipairs(Media.BARS) do Media.Register("statusbar", name, Media.Bar(name)) end
+
+-- A saved path to one of these, wherever it was saved from: FrogUI's old copy (Interface\AddOns\FrogUI\Media\Bars\),
+-- or the FrogLib copy inside whichever addon loaded first that session (...\<addon>\Libs\FrogLib\Media\Bars\, which is
+-- gone if that addon is turned off): the same texture from the copy in use now. Any other path comes back as it is.
+-- Addons run saved bar textures through this when they read them.
+function Media.Fix(path)
+    if type(path) ~= "string" then return path end
+    local name = path:match("[\\/][Ff]rog[Ll]ib[\\/][Mm]edia[\\/][Bb]ars[\\/]([^\\/]+)%.[Tt][Gg][Aa]$")
+        or path:match("^[Ii]nterface[\\/][Aa]dd[Oo]ns[\\/][Ff]rog[Uu][Ii][\\/][Mm]edia[\\/][Bb]ars[\\/](.+)%.[Tt][Gg][Aa]$")
+    local known = name and isBar[name:lower()]
+    if known then return Media.Bar(known) end
+    return path
 end
 
 Media.Instance = Media.Instance or {}

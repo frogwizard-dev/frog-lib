@@ -4,11 +4,11 @@
 -- hit-test its health bar), its cast bar and auras showing through round the skin's bar, as its code
 -- copes with secret values.
 
-local Plates = FrogLib:Module("Plates", 6) -- 2: crisp cast bar spell names; each plate hears only its own
+local Plates = FrogLib:Module("Plates", 7) -- 2: crisp cast bar spell names; each plate hears only its own
 -- events; your group's plates (skin.party); Blizzard's auras put back when a plate is handed back; 3: see CHANGELOG
 -- (enemy or not decided again, your quests only, no threat colours alone, less work per plate); 4: the threat
 -- report's lines wait for the end of combat; 5: friendly name plates (skin.names, plate.nameOnly); 6: their health
--- too if the skin asks (skin.nameBars)
+-- too if the skin asks (skin.nameBars); 7: aura game settings written only at logout (taint)
 if not Plates then return end
 
 local issecret, Safe = FrogLib.issecret, FrogLib.Safe
@@ -339,37 +339,66 @@ end
 ------------------------------------------------------------------------------
 
 -- opts: { auras (shown), allDebuffs, auraScale }. Game settings: Blizzard's debuff list unless "show
--- all personal auras", and only if enemy auras include debuffs; set out of combat (not in it).
--- Each written only when it differs: every write makes Blizzard rescale and refresh the auras on every plate.
-local function SetIfChanged(name, value)
+-- all personal auras", and only if enemy auras include debuffs.
+-- Never written while you play: Blizzard keeps these settings in CVarCallbackRegistry's cache, and a write from
+-- an addon fills that cache under the addon's taint, so every plate Blizzard sets up afterwards runs tainted and
+-- dies on its secret health (CompactUnitFrame_UpdateHealPrediction, "execution tainted by XIVPlates"). They're
+-- written as you log out or reload instead, when the cache goes with the session, and the next one starts with them.
+local function Differs(name, value)
     local now = C_CVar.GetCVar(name)
-    if now ~= nil and now ~= value then SetCVar(name, value) end
+    return now ~= nil and now ~= value
 end
 
-local function SetBitIfOff(name, bit)
-    if not (bit and C_CVar.GetCVar(name)) then return end
-    if C_CVar.GetCVarBitfield then
-        local ok, on = pcall(C_CVar.GetCVarBitfield, name, bit)
-        if ok and on then return end
-    end
-    pcall(C_CVar.SetCVarBitfield, name, bit, true)
+local function BitOff(name, bit)
+    if not (bit and C_CVar.GetCVar(name) and C_CVar.GetCVarBitfield and C_CVar.SetCVarBitfield) then return false end
+    local ok, on = pcall(C_CVar.GetCVarBitfield, name, bit)
+    return ok and not on
 end
 
-function Plates.AuraSettings(opts)
-    if not opts.auras or InCombatLockdown() then return end
+local function AuraWrites(opts)
+    local writes = {}
+    if not opts.auras then return writes end
     if opts.auraScale then
         local now = tonumber(C_CVar.GetCVar("nameplateAuraScale") or "")
         if now and math.abs(now - opts.auraScale) > 0.001 then
-            SetCVar("nameplateAuraScale", string.format("%.2f", opts.auraScale))
+            writes[#writes + 1] = { "nameplateAuraScale", string.format("%.2f", opts.auraScale) }
         end
     end
-    SetIfChanged("nameplateShowAllPersonalAuras", opts.allDebuffs and "1" or "0")
-    if C_CVar.SetCVarBitfield then
-        SetBitIfOff("nameplateEnemyNpcAuraDisplay",
-            Enum.NamePlateEnemyNpcAuraDisplay and Enum.NamePlateEnemyNpcAuraDisplay.Debuffs)
-        SetBitIfOff("nameplateEnemyPlayerAuraDisplay",
-            Enum.NamePlateEnemyPlayerAuraDisplay and Enum.NamePlateEnemyPlayerAuraDisplay.Debuffs)
+    local all = opts.allDebuffs and "1" or "0"
+    if Differs("nameplateShowAllPersonalAuras", all) then writes[#writes + 1] = { "nameplateShowAllPersonalAuras", all } end
+    local npc = Enum.NamePlateEnemyNpcAuraDisplay and Enum.NamePlateEnemyNpcAuraDisplay.Debuffs
+    if BitOff("nameplateEnemyNpcAuraDisplay", npc) then writes[#writes + 1] = { "nameplateEnemyNpcAuraDisplay", npc, true } end
+    local player = Enum.NamePlateEnemyPlayerAuraDisplay and Enum.NamePlateEnemyPlayerAuraDisplay.Debuffs
+    if BitOff("nameplateEnemyPlayerAuraDisplay", player) then
+        writes[#writes + 1] = { "nameplateEnemyPlayerAuraDisplay", player, true }
     end
+    return writes
+end
+
+local function WriteAuraSettings()
+    if not state.auraOpts then return end
+    for _, write in ipairs(AuraWrites(state.auraOpts)) do
+        if write[3] then
+            pcall(C_CVar.SetCVarBitfield, write[1], write[2], true)
+        else
+            pcall(SetCVar, write[1], write[2])
+        end
+    end
+end
+
+-- Notes what the skin wants, for the logout. True when it changed since the last call (you changed a setting) and the
+-- game's settings differ from it: the skin says a reload shows it.
+function Plates.AuraSettings(opts)
+    local before = state.auraOpts
+    state.auraOpts = { auras = opts.auras, allDebuffs = opts.allDebuffs, auraScale = opts.auraScale }
+    if not state.logoutWriter then
+        state.logoutWriter = CreateFrame("Frame")
+        state.logoutWriter:RegisterEvent("PLAYER_LOGOUT")
+    end
+    state.logoutWriter:SetScript("OnEvent", WriteAuraSettings)
+    local changed = before and (before.auras ~= opts.auras or before.allDebuffs ~= opts.allDebuffs
+        or before.auraScale ~= opts.auraScale)
+    return (changed and #AuraWrites(opts) > 0) or false
 end
 
 local CONTROL_LISTS = { "CrowdControlListFrame", "LossOfControlFrame" }
