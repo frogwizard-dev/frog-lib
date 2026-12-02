@@ -1,5 +1,11 @@
 # FrogLib
 
+## 1.21.0
+
+For FrogUI and StatSheet.
+
+- New FrogLib.AuraHidden(spellID): whether the game keeps that spell's aura from addons just now (in combat, in an instance), when an aura lookup would read it as missing. Plates' Righteous Fury check uses it, as do FrogUI's and StatSheet's, in place of a copy each.
+
 ## 1.20.0
 
 For FrogFrames 0.1.4, FrogPlates 0.3.4 and XIVPlates 0.6.1.

@@ -69,12 +69,8 @@ local function Fury()
     if issecret(class) or class ~= "PALADIN" then return false end
     local Lookup = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
     if not Lookup then return false end
-    local Hidden = C_Secrets and C_Secrets.ShouldSpellAuraBeSecret
     for _, id in ipairs(RIGHTEOUS_FURY) do
-        if Hidden then
-            local asked, hidden = pcall(Hidden, id)
-            if asked and (issecret(hidden) or hidden == true) then return state.fury or false end
-        end
+        if FrogLib.AuraHidden(id) then return state.fury or false end
         local ok, aura = pcall(Lookup, id)
         if ok and aura then
             state.fury = true
@@ -395,6 +391,7 @@ function Plates.AuraSettings(opts)
         state.logoutWriter = CreateFrame("Frame")
         state.logoutWriter:RegisterEvent("PLAYER_LOGOUT")
     end
+    -- set each time: the frame is kept on the shared state, so a newer copy of FrogLib takes over the writing
     state.logoutWriter:SetScript("OnEvent", WriteAuraSettings)
     local changed = before and (before.auras ~= opts.auras or before.allDebuffs ~= opts.allDebuffs
         or before.auraScale ~= opts.auraScale)

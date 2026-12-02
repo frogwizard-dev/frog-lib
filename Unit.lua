@@ -60,8 +60,7 @@ function Unit.DifficultyColor(unit, level)
     if diff >= 5 then return Colour("impossible") end
     if diff >= 3 then return Colour("verydifficult") end
     if diff >= -4 then return Colour("difficult") end
-    local ok, range = pcall(UnitQuestTrivialLevelRange or error, "player")
-    range = ok and Safe(range) or nil
+    local range = UnitQuestTrivialLevelRange and Safe(UnitQuestTrivialLevelRange("player"))
     if type(range) ~= "number" then -- green down to one above Classic's grey level
         local grey = mine <= 5 and 0 or mine <= 39 and (mine - math.floor(mine / 10) - 5)
             or mine <= 59 and (mine - math.floor(mine / 5) - 1) or mine - 9

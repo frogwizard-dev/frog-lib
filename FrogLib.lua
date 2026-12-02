@@ -3,7 +3,8 @@
 -- copy), and it also loads on its own as the FrogLib addon. With several loaded, the newest copy
 -- of each part wins, so a newer part must stay compatible with the old.
 
-local MINOR = 3 -- 2: PixelSnap (1 shipped in the first releases of the addons); 3: Pixel survives a 0 screen height
+local MINOR = 4 -- 2: PixelSnap (1 shipped in the first releases of the addons); 3: Pixel survives a 0 screen height;
+-- 4: AuraHidden
 
 local lib = _G.FrogLib
 if lib and (lib.minor or 0) >= MINOR then return end
@@ -31,6 +32,15 @@ lib.issecret = issecretvalue or function() return false end
 function lib.Safe(value)
     if lib.issecret(value) then return nil end
     return value
+end
+
+-- Whether the game keeps a spell's aura from addons just now (in combat, in an instance): such an aura reads as
+-- missing rather than as an error, so it's asked before an aura is looked up.
+function lib.AuraHidden(spellID)
+    local Ask = C_Secrets and C_Secrets.ShouldSpellAuraBeSecret
+    if not Ask then return false end
+    local ok, hidden = pcall(Ask, spellID)
+    return ok and hidden == true
 end
 
 -- One screen pixel in the frame's units. Mid display change the screen can read 0 tall: the last real height stands.
