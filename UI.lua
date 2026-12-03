@@ -3,9 +3,11 @@
 -- up here each time, so a newer copy of FrogLib's apply to it, and an addon can add its own fields.
 -- A control's setting is get and set functions, or a settings table and a key in it.
 
-local UI = FrogLib:Module("UI", 7) -- 2: "Drop shadow" among the outlines; 3: UI.Column, sidebar windows;
+local UI = FrogLib:Module("UI", 9) -- 2: "Drop shadow" among the outlines; 3: UI.Column, sidebar windows;
 -- 4: a search box on tabbed windows; 5: controls bound to a settings table and key; 6: pages built when
--- first shown; 7: the aura picker's refusal in combat shown on screen (Util.Warn), not in chat
+-- first shown; 7: the aura picker's refusal in combat shown on screen (Util.Warn), not in chat;
+-- 8: a sidebar window's search opens the closed sections its hits are in; 9: its list scrolls, page
+-- scroll bars only when there's more to see
 if not UI then return end
 
 UI.Controls = UI.Controls or {}
@@ -670,9 +672,34 @@ local function SidebarWindow(kit, window, width, pages, wopts)
     local search = SearchBox(side, SIDE_WIDTH - 16)
     search:SetPoint("TOPLEFT", 10, -6)
 
-    local list = CreateFrame("Frame", nil, side)
-    list:SetPoint("TOPLEFT", 0, -34)
-    list:SetPoint("BOTTOMRIGHT")
+    -- The list scrolls with the wheel when it's longer than the window, a thin bar showing where.
+    local listScroll = CreateFrame("ScrollFrame", nil, side)
+    listScroll:SetPoint("TOPLEFT", 0, -34)
+    listScroll:SetPoint("BOTTOMRIGHT", 0, 4)
+    local list = CreateFrame("Frame", nil, listScroll)
+    list:SetSize(SIDE_WIDTH, 1)
+    listScroll:SetScrollChild(list)
+    local thumb = side:CreateTexture(nil, "OVERLAY")
+    thumb:SetWidth(3)
+    thumb:SetColorTexture(1, 1, 1, 0.25)
+    local function ScrollList(to)
+        local view = listScroll:GetHeight()
+        local max = math.max(0, list:GetHeight() - view)
+        to = math.max(0, math.min(max, to))
+        listScroll:SetVerticalScroll(to)
+        thumb:SetShown(max > 0)
+        if max > 0 then
+            local size = math.max(20, view * view / list:GetHeight())
+            thumb:SetHeight(size)
+            thumb:ClearAllPoints()
+            thumb:SetPoint("TOPRIGHT", listScroll, "TOPRIGHT", -1, -(view - size) * to / max)
+        end
+    end
+    listScroll:EnableMouseWheel(true)
+    listScroll:SetScript("OnMouseWheel", function(self, delta)
+        ScrollList(self:GetVerticalScroll() - delta * ENTRY_HEIGHT * 3)
+    end)
+    listScroll:SetScript("OnSizeChanged", function(self) ScrollList(self:GetVerticalScroll()) end)
 
     local frames, contents, entries, byKey = {}, {}, {}, {}
     local current, query
@@ -695,6 +722,17 @@ local function SidebarWindow(kit, window, width, pages, wopts)
         for otherKey, page in pairs(frames) do page:SetShown(otherKey == key) end
         for _, entry in ipairs(entries) do
             if entry.selected then entry.selected:SetShown(entry.key == key) end
+        end
+        -- The chosen page's entry in view (opened from elsewhere: /kit ui totems).
+        local row = byKey[key].row
+        local top = row:IsShown() and list:GetTop() and row:GetTop() and (list:GetTop() - row:GetTop())
+        if top then
+            local scroll, view = listScroll:GetVerticalScroll(), listScroll:GetHeight()
+            if top < scroll then
+                ScrollList(top - HEADING_HEIGHT)
+            elseif top + ENTRY_HEIGHT > scroll + view then
+                ScrollList(top + ENTRY_HEIGHT - view)
+            end
         end
         ScrollPage(key)
         if wopts.onSelect then wopts.onSelect(key) end
@@ -729,6 +767,11 @@ local function SidebarWindow(kit, window, width, pages, wopts)
             local content = CreateFrame("Frame", nil, scroller)
             content:SetSize(width - SIDE_WIDTH - 72, 10)
             scroller:SetScrollChild(content)
+            local bar = rawget(scroller, "ScrollBar")
+            if bar then
+                scroller:HookScript("OnScrollRangeChanged", function(_, _, range) bar:SetShown((range or 0) > 0.5) end)
+                bar:Hide()
+            end
             scroller:Hide()
             frames[key], contents[key] = scroller, content
             byKey[key] = entry
@@ -759,6 +802,8 @@ local function SidebarWindow(kit, window, width, pages, wopts)
                 entry.row:Hide()
             end
         end
+        list:SetHeight(math.max(1, y + 6))
+        ScrollList(listScroll:GetVerticalScroll())
     end
 
     local function Search()
@@ -768,12 +813,8 @@ local function SidebarWindow(kit, window, width, pages, wopts)
         for _, entry in ipairs(entries) do
             if not entry.heading then
                 if query then Build(entry.key) end
-                local found = false
-                for _, fontString in ipairs(entry.words or {}) do
-                    local hit = query and Plain(fontString:GetText()):find(query, 1, true) and true or false
-                    Mark(fontString, hit)
-                    found = found or hit
-                end
+                -- As the tabbed window does: closed sections with a hit open while the search lasts.
+                local found = entry.words ~= nil and FindOnPage(contents[entry.key], query) or false
                 entry.shown = not query or found or entry.label:lower():find(query, 1, true) ~= nil
                 if entry.shown and not firstShown then firstShown = entry.key end
             end

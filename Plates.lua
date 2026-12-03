@@ -4,11 +4,11 @@
 -- hit-test its health bar), its cast bar and auras showing through round the skin's bar, as its code
 -- copes with secret values.
 
-local Plates = FrogLib:Module("Plates", 7) -- 2: crisp cast bar spell names; each plate hears only its own
+local Plates = FrogLib:Module("Plates", 8) -- 2: crisp cast bar spell names; each plate hears only its own
 -- events; your group's plates (skin.party); Blizzard's auras put back when a plate is handed back; 3: see CHANGELOG
 -- (enemy or not decided again, your quests only, no threat colours alone, less work per plate); 4: the threat
 -- report's lines wait for the end of combat; 5: friendly name plates (skin.names, plate.nameOnly); 6: their health
--- too if the skin asks (skin.nameBars); 7: aura game settings written only at logout (taint)
+-- too if the skin asks (skin.nameBars); 7: aura game settings written only at logout (taint); 8: NoteThreat
 if not Plates then return end
 
 local issecret, Safe = FrogLib.issecret, FrogLib.Safe
@@ -477,6 +477,8 @@ end
 
 local STATUS = { [1] = { "Pulling!", "danger" }, [2] = { "Slipping", "danger" }, [3] = { "Tanking", "safe" } }
 
+-- For /fp threat after the fight: a snapshot of your target's threat, at most once a second. ThreatText takes
+-- it; a skin showing other threat text (FrogLib.Threat.SetPercentText) calls it itself.
 local function NoteThreat(unit)
     if not (Safe(UnitAffectingCombat("player")) and Safe(UnitIsUnit(unit, "target"))) then return end
     local now = GetTime()
@@ -484,6 +486,8 @@ local function NoteThreat(unit)
     state.lastSeenAt = now
     state.lastSeen = FrogLib.Threat.Snapshot(unit)
 end
+
+Plates.NoteThreat = NoteThreat
 
 -- Shows the font string (true) or hides it (false: no threat to show). colors: { safe, danger }.
 function Plates.ThreatText(fontString, unit, colors)

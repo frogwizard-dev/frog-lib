@@ -21,16 +21,30 @@
 --       },
 --       Draw = function(set, mapID) set:Add("dot", x, y, data) end, -- the pins for that map (x, y 0-1)
 --       OnShow = fn, OnHide = fn, OnMapChanged = fn(mapID),          -- optional: the map's own news, sealed off
+--       pad = true,                            -- optional: the gamepad's soft cursor hovers these pins too
 --   })
 --   set:Enable(true)   -- the provider on the map (made the first time; waits for the map's addon if need be)
 --   set:Refresh()      -- drawn again now, if the map is open
 --   set:Enable(false)  -- off the map, with OnHide if it was open (not from inside one of its callbacks)
 --
+--   MapPins.Tip(pin, title, lines)  -- a pin's tooltip (lines: { text, ... }, colour codes welcome)
+--   MapPins.HideTip(pin)            -- hidden, if it's that pin's
+--
+-- The tooltip is a frame of ours, never GameTooltip, as EllesmereUI's map pins do: the map's soft cursor shows its
+-- own pins on GameTooltip, and Blizzard's tooltip code run from ours runs tainted. Like Ellesmere's, it isn't shown
+-- in a fight in a raid, battleground or arena, where frame reads in tainted code come back secret.
+--
+-- The gamepad: Forever's gamepad UI moves a soft cursor of its own over the map, not the mouse, and only the map's
+-- own pins hear it. The pins of sets made with pad = true get their OnEnter and OnLeave from it here instead: one
+-- watcher for all such sets (so only one pin is ever hovered), the pin nearest the soft cursor within its own size,
+-- looked for again only when the cursor, the canvas or the pins moved. Only read: the soft cursor's place and whether
+-- it shows. While the mouse is what moved last, it hovers as ever and the watcher lets go.
+--
 -- A change of map comes as several of the map's calls in a row (its size, the map, its overlays refreshing all
 -- providers): the pins are only drawn again when the map, the canvas's size or the addon's data (Refresh) changed,
 -- and always the first time after the map opens. Nothing is drawn, and no map news passed on, while it's hidden.
 
-local MapPins = FrogLib:Module("MapPins", 1)
+local MapPins = FrogLib:Module("MapPins", 2) -- 2: the gamepad's soft cursor hovers pins (pad = true); Tip
 if not MapPins then return end
 
 local Set = {}
@@ -96,12 +110,215 @@ function Set:Add(kind, x, y, data)
     return frame
 end
 
+local padSets = {}      -- [set] = true: sets on the map that the soft cursor hovers (spec.pad)
+local padPin, padOwner  -- the pin it's on, and that pin's set
+local padWatcher        -- a frame of ours on the canvas: it only runs while the map is open
+local padDirty = true   -- pins drawn, hidden or zoomed since the last look
+local padLastX, padLastY, padLastLeft, padLastTop
+local softX, softY, mouseX, mouseY
+local softInUse = false
+
+-- The gamepad's soft cursor's place (GetCursorPosition's units) while it's in use: the gamepad UI is on, it shows and
+-- it moved more lately than the mouse; else nil. anyway: its place whenever it shows, for a rule of the caller's own.
+function MapPins.SoftCursor(anyway)
+    local cursor = SoftCursor
+    local x, y
+    if cursor and cursor:IsShown() and InputUtil and InputUtil.IsGamepadUIEnabled
+        and InputUtil.IsGamepadUIEnabled() then
+        x, y = cursor:GetCenter()
+    end
+    if not x then
+        softX, softInUse = nil, false
+        return nil
+    end
+    local scale = cursor:GetEffectiveScale()
+    x, y = x * scale, y * scale
+    local nowMouseX, nowMouseY = GetCursorPosition()
+    if x ~= softX or y ~= softY then
+        softInUse = true
+    elseif nowMouseX ~= mouseX or nowMouseY ~= mouseY then
+        softInUse = false
+    end
+    softX, softY, mouseX, mouseY = x, y, nowMouseX, nowMouseY
+    if softInUse or anyway then return x, y end
+end
+
+-- The pin the soft cursor is on is let go (its OnLeave).
+local function PadLetGo()
+    local pin = padPin
+    if not pin then return end
+    padPin, padOwner = nil, nil
+    local Leave = pin:GetScript("OnLeave")
+    if Leave then Leave(pin) end
+end
+
+-- A set's pins are about to be hidden or given other data: let go of its one, and look again.
+local function PadLeave(self)
+    padDirty = true
+    if padOwner == self then PadLetGo() end
+end
+
+local PAD_EVERY = 0.05
+local PAD_SLACK = 6 -- pixels past a pin's edge that still count as on it
+
+local function PadCheck()
+    local cursorX, cursorY = MapPins.SoftCursor()
+    if not cursorX then
+        padLastX = nil
+        -- The mouse moved onto the pin the pad was on: it's the mouse's now, so it isn't let go.
+        if padPin and padPin:IsMouseOver() then
+            padPin, padOwner = nil, nil
+            return
+        end
+        return PadLetGo()
+    end
+    -- The map pans under a still cursor: its canvas moving counts as the cursor moving.
+    local canvas = padWatcher:GetParent()
+    local left, top = canvas:GetLeft(), canvas:GetTop()
+    if not padDirty and cursorX == padLastX and cursorY == padLastY and left == padLastLeft and top == padLastTop then
+        return
+    end
+    padLastX, padLastY, padLastLeft, padLastTop, padDirty = cursorX, cursorY, left, top, false
+    local best, bestSet, bestDistance
+    for set in pairs(padSets) do
+        for _, pool in pairs(set.pools) do
+            for i = 1, pool.used do
+                local pin = pool[i]
+                local x, y = pin:GetCenter()
+                if x and pin:GetScript("OnEnter") then
+                    local scale = pin:GetEffectiveScale()
+                    local reach = (math.max(pin:GetWidth(), pin:GetHeight()) * 0.5 + PAD_SLACK) * scale
+                    local dx, dy = x * scale - cursorX, y * scale - cursorY
+                    local distance = dx * dx + dy * dy
+                    if distance <= reach * reach and (not bestDistance or distance < bestDistance) then
+                        best, bestSet, bestDistance = pin, set, distance
+                    end
+                end
+            end
+        end
+    end
+    if best == padPin then return end
+    PadLetGo()
+    if best then
+        padPin, padOwner = best, bestSet
+        local Enter = best:GetScript("OnEnter")
+        if Enter then Enter(best) end
+    end
+end
+
+local function PadTick(_, sinceLast)
+    padWatcher.elapsed = padWatcher.elapsed + sinceLast
+    if padWatcher.elapsed < PAD_EVERY then return end
+    padWatcher.elapsed = 0
+    PadCheck()
+end
+
+-- A set on or off the map: the watcher runs while any set the soft cursor hovers is on.
+local function PadWatch(self, on)
+    if on and self.spec.pad then
+        padSets[self] = true
+    else
+        padSets[self] = nil
+        PadLeave(self)
+    end
+    if not padWatcher then
+        if not next(padSets) then return end
+        padWatcher = CreateFrame("Frame", nil, self.layer:GetParent())
+        padWatcher.elapsed = 0
+        padWatcher:SetScript("OnHide", function()
+            padLastX = nil
+            PadLetGo()
+        end)
+    end
+    padWatcher:SetScript("OnUpdate", next(padSets) and PadTick or nil)
+end
+
+------------------------------------------------------------------------------
+-- A pin's tooltip (module 2)
+------------------------------------------------------------------------------
+
+local tip, tipOwner
+local TIP_WIDTH = 280
+
+local function Tip()
+    if tip then return tip end
+    tip = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+    tip:SetFrameStrata("TOOLTIP")
+    tip:SetClampedToScreen(true)
+    tip:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        edgeSize = 14,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    })
+    tip:SetBackdropColor(0.03, 0.03, 0.04, 0.92)
+    tip:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
+    tip.title = tip:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    tip.title:SetPoint("TOPLEFT", 10, -9)
+    tip.title:SetJustifyH("LEFT")
+    tip.text = tip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    tip.text:SetPoint("TOPLEFT", tip.title, "BOTTOMLEFT", 0, -5)
+    tip.text:SetJustifyH("LEFT")
+    tip.text:SetSpacing(2)
+    tip:Hide()
+    return tip
+end
+
+local function Fighting()
+    if not InCombatLockdown() then return false end
+    local _, kind = IsInInstance()
+    return kind == "raid" or kind == "pvp" or kind == "arena"
+end
+
+function MapPins.Tip(pin, title, lines)
+    if Fighting() then return end
+    local frame = Tip()
+    tipOwner = pin
+    frame.title:SetWidth(0)
+    frame.text:SetWidth(0)
+    frame.title:SetText(title or "")
+    local body = lines and #lines > 0 and table.concat(lines, "\n") or ""
+    frame.text:SetText(body)
+    frame.text:SetShown(body ~= "")
+    frame:ClearAllPoints()
+    frame:SetPoint("BOTTOMLEFT", pin, "TOPRIGHT", 4, 0)
+    -- Shown before it's measured: a hidden frame's strings measure wrong (EllesmereUI found it; nothing draws
+    -- before this returns). Measured unconstrained (the widest line), then wrapped at TIP_WIDTH.
+    frame:Show()
+    local bodyWidth = body ~= "" and frame.text:GetStringWidth() or 0
+    local width = math.min(TIP_WIDTH, math.max(frame.title:GetStringWidth(), bodyWidth))
+    frame.title:SetWidth(width)
+    frame.text:SetWidth(width)
+    local height = frame.title:GetStringHeight() + (body ~= "" and frame.text:GetStringHeight() + 5 or 0)
+    frame:SetSize(width + 20, height + 18)
+end
+
+function MapPins.HideTip(pin)
+    if tip and tipOwner == pin then
+        tipOwner = nil
+        tip:Hide()
+    end
+end
+
+-- The map closing, the set going off or its pins drawn afresh: the pin of this set the mouse was on is let go (its
+-- OnLeave), as a frame hiding under the mouse isn't always told. GameTooltip hid with its owner; ours doesn't.
+local function LetGoOfTip(self)
+    local pin = tipOwner
+    if pin and self.layer and pin:GetParent() == self.layer then
+        local Leave = pin:GetScript("OnLeave")
+        if Leave then Leave(pin) end
+        MapPins.HideTip(pin)
+    end
+end
+
 -- Drawn again from scratch at the next chance (the map closed, or the pins were taken off).
 local function Forget(self)
     self.drawnMap = nil
 end
 
 local function HideAll(self)
+    PadLeave(self)
+    LetGoOfTip(self)
     for _, pool in pairs(self.pools) do
         for i = 1, #pool do pool[i]:Hide() end
         pool.used = 0
@@ -120,6 +337,8 @@ local function Draw(self)
         return
     end
     self.drawnMap, self.drawnWidth, self.drawnHeight, self.drawnData = mapID, width, height, self.data
+    PadLeave(self)
+    LetGoOfTip(self)
     for _, pool in pairs(self.pools) do pool.used = 0 end
     if mapID then
         local ok, err = pcall(self.spec.Draw, self, mapID)
@@ -132,6 +351,7 @@ end
 
 -- A zoom: the pins that keep their size on screen are scaled and placed again (the rest zoom with the canvas).
 local function Rescale(self)
+    padDirty = true
     local canvas, width, height, scale = Canvas(self.layer)
     for _, pool in pairs(self.pools) do
         for i = 1, pool.used do
@@ -155,8 +375,7 @@ local function Build(self)
     local provider = CreateFromMixins(MapCanvasDataProviderMixin)
     provider.RemoveAllData = function() HideAll(set) end
     provider.RefreshAllData = function() Draw(set) end
-    provider.OnMapChanged = function(p)
-        local map = p:GetMap()
+    provider.OnMapChanged = function()
         if spec.OnMapChanged and map:IsShown() then spec.OnMapChanged(map:GetMapID()) end
         Draw(set)
     end
@@ -168,6 +387,8 @@ local function Build(self)
     end
     provider.OnHide = function()
         Forget(set)
+        PadLeave(set)
+        LetGoOfTip(set)
         if spec.OnHide then spec.OnHide() end
     end
     self.provider = provider
@@ -183,7 +404,10 @@ function Set:Enable(on)
             self.added = false
             if open and self.spec.OnHide then self.spec.OnHide() end
         end
-        if self.layer then HideAll(self) end
+        if self.layer then
+            PadWatch(self, false)
+            HideAll(self)
+        end
         return
     end
     if not Build(self) then
@@ -203,6 +427,7 @@ function Set:Enable(on)
     if not self.added then
         WorldMapFrame:AddDataProvider(self.provider)
         self.added = true
+        PadWatch(self, true)
         if WorldMapFrame:IsShown() then
             if self.spec.OnShow then self.spec.OnShow() end
             Draw(self)

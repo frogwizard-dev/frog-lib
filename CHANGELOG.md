@@ -1,5 +1,17 @@
 # FrogLib
 
+## 1.22.0
+
+For FrogPlates 0.3.5, Kit (FrogFrames 0.1.5 went into Kit) and Jerry's All-in-one.
+
+- MapPins (module 2): pins can answer the gamepad's map cursor. The game's soft cursor only hovers its own pins, so for sets made with pad = true, one watcher (only while the map is open) finds the pin nearest the soft cursor across all of them and calls its OnEnter / OnLeave, as the mouse would; it looks again only when the cursor, the map or the pins move, and lets go while the mouse is what moved last. MapPins.SoftCursor() gives that pointer to anyone else who wants the same rule. Sets that don't ask (Kit's, FrogUI's, CaptainsLog's) are left as they were. For Jerry's All-in-one.
+- MapPins: MapPins.Tip(pin, title, lines) and HideTip(pin), a pin tooltip of FrogLib's own, never GameTooltip, as EllesmereUI's map pins do (the soft cursor shows the map's own pins on GameTooltip, and Blizzard's tooltip code run from ours runs tainted). Not shown in raid, battleground or arena fights, as Ellesmere's.
+- Lines (module 4): a line can cross instances: give it insts, the instance of each point, and the world map draws each stretch where it belongs (a boat from one continent to the other); the minimap skips stretches that aren't all on yours. A layer made with minimap = false no longer makes a hidden frame on the minimap. For Jerry's All-in-one.
+
+- Threat (module 7): new Threat.SetPercentText(lead, share, unit) writes the game's own threat %, as its target frame shows it with threatShowNumeric on: your lead over the next highest while you're tanking (UnitThreatPercentageOfLead, 130% = 30% ahead), otherwise your raw share. The numbers are only written, never read, so it works on units whose threat the game hides from addons. Whether you're tanking picks which of the two font strings shows (SetAlphaFromBoolean when that's hidden too). It's coloured by the threat state when that can be read.
+- UI (module 8): a sidebar window's search opens the closed sections (UI.Sections) its hits are in and marks them, as the tabbed window's always did (Kit's one settings window holds pages built with sections). Module 9: its page list scrolls with the mouse wheel when it's longer than the window (a thin bar shows where), keeps the chosen page's entry in view, and a page's scroll bar only shows when the page is longer than the window.
+- Plates (module 8): Plates.NoteThreat(unit) takes the /fp threat snapshot, for a skin whose threat text isn't ThreatText's (FrogPlates' game %).
+
 ## 1.21.0
 
 For FrogUI and StatSheet.

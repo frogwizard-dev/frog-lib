@@ -1,8 +1,9 @@
--- FrogLib Threat: your lead on a unit, for threat text (FrogPlates, EnmityList).
+-- FrogLib Threat: your lead on a unit, for threat text (FrogPlates, EnmityList), and the game's own threat %
+-- (FrogPlates, FrogFrames).
 
-local Threat = FrogLib:Module("Threat", 6) -- 2: Short, FormatGap, SetGapText; 3: secret checks first;
+local Threat = FrogLib:Module("Threat", 7) -- 2: Short, FormatGap, SetGapText; 3: secret checks first;
 -- 4: your group looked up once a frame, not for every plate; 5: your target's plate read through "target";
--- 6: other plates through focus or mouseover (asked for: wide)
+-- 6: other plates through focus or mouseover (asked for: wide); 7: SetPercentText
 if not Threat then return end
 
 local issecret, Safe = FrogLib.issecret, FrogLib.Safe
@@ -128,6 +129,45 @@ function Threat.SetGapText(fontString, gap, ahead, behind)
     local color = isAhead and ahead or behind
     fontString:SetTextColor(color.r, color.g, color.b)
     fontString:SetText(text)
+end
+
+-- A number as "130%" into a font string; empty for none. A hidden one goes in untouched (the game
+-- writes it, though it can't be read or tested), so its 0 can't be left out.
+local function WritePercent(fontString, value)
+    if not issecret(value) and (value == nil or value == 0) then
+        fontString:SetText("")
+    elseif not pcall(fontString.SetFormattedText, fontString, "%.0f%%", value) then
+        fontString:SetText("")
+    end
+end
+
+-- The game's own threat number, as its target frame shows it with threatShowNumeric on: while you're
+-- tanking, your threat as a share of the next highest (130% = 30% ahead), otherwise your share of what
+-- would pull it. Works where the game hides threat from addons, as the numbers are only written. Two
+-- font strings in one spot: `lead` shows while you're tanking, `share` while you're not (whether you are
+-- can be hidden too). Coloured by the game's threat colours when your threat state can be read, white
+-- when it can't. false: you aren't on its threat list (as far as the game lets that be seen).
+function Threat.SetPercentText(lead, share, unit)
+    unit = Threat.Readable(unit)
+    local situation = UnitThreatSituation("player", unit)
+    local plainSituation = not issecret(situation)
+    if plainSituation and situation == nil then return false end
+    local tanking, _, _, raw = UnitDetailedThreatSituation("player", unit)
+    if not issecret(tanking) and tanking == nil then return false end
+    WritePercent(lead, UnitThreatPercentageOfLead("player", unit))
+    WritePercent(share, raw)
+    if issecret(tanking) then
+        lead:SetAlphaFromBoolean(tanking, 1, 0)
+        share:SetAlphaFromBoolean(tanking, 0, 1)
+    else
+        lead:SetAlpha(tanking and 1 or 0)
+        share:SetAlpha(tanking and 0 or 1)
+    end
+    local r, g, b = 1, 1, 1
+    if plainSituation and GetThreatStatusColor then r, g, b = GetThreatStatusColor(situation) end
+    lead:SetTextColor(r, g, b)
+    share:SetTextColor(r, g, b)
+    return true
 end
 
 local function Describe(value)

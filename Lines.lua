@@ -3,8 +3,9 @@
 -- out again when the map changes (a zoom only changes their width). Minimap: around you, clipped to
 -- its round (or square) edge, turned with it when it turns, a few times a second while anything moves.
 
-local Lines = FrogLib:Module("Lines", 3) -- 2: the minimap's scale from FrogLib's MinimapView; 3: the world map's
--- changes heard through a data provider, no hooks on the map
+local Lines = FrogLib:Module("Lines", 4) -- 2: the minimap's scale from FrogLib's MinimapView; 3: the world map's
+-- changes heard through a data provider, no hooks on the map; 4: a line's points can each have their own continent
+-- (insts), for a boat's crossing from one continent to the other on the world map
 if not Lines then return end
 
 local sqrt = math.sqrt
@@ -124,11 +125,11 @@ function Methods:DrawMap()
     if mapID and width > 0 and C_Map.GetMapPosFromWorldPos then
         spot = spot or CreateVector2D(0, 0)
         for _, line in ipairs(self.lines or NONE) do
-            local points = line.points
+            local points, insts = line.points, line.insts
             local lastU, lastV
             for i = 1, #points - 1, 2 do
                 spot:SetXY(points[i], points[i + 1])
-                local _, position = C_Map.GetMapPosFromWorldPos(line.inst, spot, mapID)
+                local _, position = C_Map.GetMapPosFromWorldPos(insts and insts[(i + 1) / 2] or line.inst, spot, mapID)
                 local u, v
                 if position then u, v = position:GetXY() end
                 if u and lastU then
@@ -146,9 +147,8 @@ function Methods:DrawMap()
     Finish(pool)
 end
 
--- Told by the map itself when it shows, changes map, zooms or resizes, through a data provider of ours that draws
--- nothing of the map's: the map calls its providers sealed off from its own code, where hooks on its OnShow and
--- methods ran inside it (the map's state left as ours, its quest pins then blocked in combat).
+-- The map's news (shown, map changed, zoom, resize) through a data provider of ours: the map calls providers sealed
+-- off from its code, where hooks ran inside it and left its quest pins blocked in combat.
 local function HookMap()
     if mapHooked or not (WorldMapFrame and WorldMapFrame.AddDataProvider and MapCanvasDataProviderMixin) then return end
     mapHooked = true
@@ -165,7 +165,8 @@ end
 -- Minimap --------------------------------------------------------------------------------------
 
 function Methods:DrawMinimap()
-    if not Minimap then return end
+    -- A layer that never draws on the minimap (opts.minimap = false) makes nothing there.
+    if not Minimap or (not self.mmHolder and not self.minimapShown) then return end
     if not self.mmHolder then
         local holder = CreateFrame("Frame", nil, Minimap)
         holder:SetAllPoints()
@@ -206,12 +207,14 @@ function Methods:DrawMinimapNow()
         local edge = radius - 2
         local reach = edge / scale * 1.5 -- yards: segments further off than this are skipped
         for _, line in ipairs(self.lines or NONE) do
-            if line.inst == instance and line.minimap ~= false then
-                local points = line.points
+            if (line.inst == instance or line.insts) and line.minimap ~= false then
+                local points, insts = line.points, line.insts
                 for i = 1, #points - 3, 2 do
+                    -- A stretch on another continent, or the jump between them, isn't on this minimap.
+                    local here = not insts or (insts[(i + 1) / 2] == instance and insts[(i + 3) / 2] == instance)
                     local north1, west1 = points[i] - north, points[i + 1] - west
                     local north2, west2 = points[i + 2] - north, points[i + 3] - west
-                    if not ((north1 > reach and north2 > reach) or (north1 < -reach and north2 < -reach)
+                    if here and not ((north1 > reach and north2 > reach) or (north1 < -reach and north2 < -reach)
                         or (west1 > reach and west2 > reach) or (west1 < -reach and west2 < -reach)) then
                         local x1, y1 = View.Offset(north1, west1, scale, rotating, facing)
                         local x2, y2 = View.Offset(north2, west2, scale, rotating, facing)
@@ -233,9 +236,8 @@ end
 
 -- Layers ---------------------------------------------------------------------------------------
 
--- lines = { { inst = continent, points = { north1, west1, north2, west2, ... }, r, g, b, a, width
--- (pixels), minimap = false (map only) } }, in UnitPosition's order; nil or {} clears them. Set
--- again after any change: only then are they worked out afresh.
+-- lines = { { inst = continent or insts = { each point's continent }, points = { north1, west1, ... }, r, g, b, a,
+-- width, minimap = false } } in UnitPosition's order; nil clears. Set again after any change (only then redrawn).
 function Methods:Set(lines)
     self.lines = lines
     self.mapFor, self.mmSeen = nil, nil
