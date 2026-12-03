@@ -1,5 +1,12 @@
 # FrogLib
 
+## 1.23.0
+
+For Jerry's All-in-one 0.1.1.
+
+- Lines (module 5): on one continent's map, a line that crosses to another continent (insts) now carries on past the map's edge the way its end stretch was heading, where it used to stop at its last point on this continent; a line arriving from another continent comes in the same way. Not toward where the other continent sits on the world map: Auberdine's boats sail west to the Eastern Kingdoms, which the world map puts east.
+- MapPins (module 3): the mouse hovers the pins of sets made with pad = true through the same watcher as the gamepad's cursor, so where pins overlap, the one whose middle is nearest the mouse wins. The game gave the one on top, and one mostly under another could never be hovered. Their OnEnter and OnLeave are moved aside as they're made; the pins keep their mouse motion, so the map's own pins under them aren't hovered. The mouse hovers only while it's on one of these pins (IsMouseMotionFocus, asked only of the pins it's inside, so no table is made), so the bare map, a window over it and the map's own pins hover nothing; a window opening over the hovered pin under a still mouse lets it go.
+
 ## 1.22.0
 
 For FrogPlates 0.3.5, Kit (FrogFrames 0.1.5 went into Kit) and Jerry's All-in-one.

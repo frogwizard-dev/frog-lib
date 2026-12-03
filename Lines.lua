@@ -3,9 +3,10 @@
 -- out again when the map changes (a zoom only changes their width). Minimap: around you, clipped to
 -- its round (or square) edge, turned with it when it turns, a few times a second while anything moves.
 
-local Lines = FrogLib:Module("Lines", 4) -- 2: the minimap's scale from FrogLib's MinimapView; 3: the world map's
+local Lines = FrogLib:Module("Lines", 5) -- 2: the minimap's scale from FrogLib's MinimapView; 3: the world map's
 -- changes heard through a data provider, no hooks on the map; 4: a line's points can each have their own continent
--- (insts), for a boat's crossing from one continent to the other on the world map
+-- (insts), for a boat's crossing from one continent to the other on the world map; 5: on one continent's map, that
+-- crossing carries on off the map's edge
 if not Lines then return end
 
 local sqrt = math.sqrt
@@ -92,6 +93,27 @@ local function Canvas()
     return WorldMapFrame and WorldMapFrame.ScrollContainer and WorldMapFrame.ScrollContainer.Child
 end
 
+-- One stretch of `line` on the canvas, in pixels from its top left.
+local function Stretch(pool, line, scale, canvas, x1, y1, x2, y2)
+    local drawn = Take(pool)
+    drawn.width = line.width or 4
+    drawn:SetThickness(drawn.width / scale)
+    drawn:SetVertexColor(line.r or 1, line.g or 0.2, line.b or 0.2, line.a or 0.9)
+    drawn:SetStartPoint("TOPLEFT", canvas, x1, -y1)
+    drawn:SetEndPoint("TOPLEFT", canvas, x2, -y2)
+end
+
+-- Where a crossing leaves this continent's map for another (or arrives from one), its end stretch carries on from
+-- (u, v) the way it was heading (du, dv), past the map's edge, which cuts it off. Not toward where the other continent
+-- sits on the world map: Auberdine's boats sail west to the Eastern Kingdoms, which the world map puts east.
+local function OffMap(pool, line, scale, canvas, width, height, u, v, du, dv)
+    local x, y, dx, dy = u * width, v * height, du * width, dv * height
+    local length = sqrt(dx * dx + dy * dy)
+    if length == 0 then return end
+    local reach = (width + height) / length
+    Stretch(pool, line, scale, canvas, x, y, x + dx * reach, y + dy * reach)
+end
+
 function Methods:DrawMap()
     local canvas = Canvas()
     if not (canvas and self.mapShown and WorldMapFrame:IsShown()) then
@@ -126,21 +148,25 @@ function Methods:DrawMap()
         spot = spot or CreateVector2D(0, 0)
         for _, line in ipairs(self.lines or NONE) do
             local points, insts = line.points, line.insts
-            local lastU, lastV
+            local lastU, lastV, beforeU, beforeV
+            local arrived -- the line has just come onto this map from another continent, at (lastU, lastV)
             for i = 1, #points - 1, 2 do
                 spot:SetXY(points[i], points[i + 1])
                 local _, position = C_Map.GetMapPosFromWorldPos(insts and insts[(i + 1) / 2] or line.inst, spot, mapID)
                 local u, v
                 if position then u, v = position:GetXY() end
                 if u and lastU then
-                    local drawn = Take(pool)
-                    drawn.width = line.width or 4
-                    drawn:SetThickness(drawn.width / scale)
-                    drawn:SetVertexColor(line.r or 1, line.g or 0.2, line.b or 0.2, line.a or 0.9)
-                    drawn:SetStartPoint("TOPLEFT", canvas, lastU * width, -lastV * height)
-                    drawn:SetEndPoint("TOPLEFT", canvas, u * width, -v * height)
+                    Stretch(pool, line, scale, canvas, lastU * width, lastV * height, u * width, v * height)
+                    if arrived then
+                        OffMap(pool, line, scale, canvas, width, height, lastU, lastV, lastU - u, lastV - v)
+                        arrived = false
+                    end
+                elseif insts and lastU and beforeU then
+                    OffMap(pool, line, scale, canvas, width, height, lastU, lastV, lastU - beforeU, lastV - beforeV)
+                elseif insts and u and i > 1 then
+                    arrived = true
                 end
-                lastU, lastV = u, v
+                beforeU, beforeV, lastU, lastV = lastU, lastV, u, v
             end
         end
     end

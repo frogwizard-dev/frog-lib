@@ -21,7 +21,7 @@
 --       },
 --       Draw = function(set, mapID) set:Add("dot", x, y, data) end, -- the pins for that map (x, y 0-1)
 --       OnShow = fn, OnHide = fn, OnMapChanged = fn(mapID),          -- optional: the map's own news, sealed off
---       pad = true,                            -- optional: the gamepad's soft cursor hovers these pins too
+--       pad = true,     -- optional: the soft cursor hovers these pins too (give them OnEnter/OnLeave in Create)
 --   })
 --   set:Enable(true)   -- the provider on the map (made the first time; waits for the map's addon if need be)
 --   set:Refresh()      -- drawn again now, if the map is open
@@ -38,13 +38,15 @@
 -- own pins hear it. The pins of sets made with pad = true get their OnEnter and OnLeave from it here instead: one
 -- watcher for all such sets (so only one pin is ever hovered), the pin nearest the soft cursor within its own size,
 -- looked for again only when the cursor, the canvas or the pins moved. Only read: the soft cursor's place and whether
--- it shows. While the mouse is what moved last, it hovers as ever and the watcher lets go.
+-- it shows. The mouse hovers those pins through the watcher too (their scripts are moved aside as they're made), so
+-- of pins that overlap, the one whose middle is nearest wins, where the game would give the top one.
 --
 -- A change of map comes as several of the map's calls in a row (its size, the map, its overlays refreshing all
 -- providers): the pins are only drawn again when the map, the canvas's size or the addon's data (Refresh) changed,
 -- and always the first time after the map opens. Nothing is drawn, and no map news passed on, while it's hidden.
 
-local MapPins = FrogLib:Module("MapPins", 2) -- 2: the gamepad's soft cursor hovers pins (pad = true); Tip
+local MapPins = FrogLib:Module("MapPins", 3) -- 2: the gamepad's soft cursor hovers pins (pad = true); Tip; 3: the
+-- mouse hovers those pins through the same watcher, nearest middle first
 if not MapPins then return end
 
 local Set = {}
@@ -72,6 +74,8 @@ local function Canvas(layer)
     return canvas, width, height, math.max(0.01, canvas:GetScale())
 end
 
+local padPins = {} -- [pin] = its set, for the pins of sets the watcher hovers (pad = true)
+
 local function Anchor(frame, canvas, width, height, scale)
     frame:ClearAllPoints()
     if frame.mapScreen then
@@ -93,6 +97,13 @@ function Set:Add(kind, x, y, data)
         frame = spec.Create(self.layer)
         frame:SetFrameLevel(self.layer:GetFrameLevel() + math.max(0, spec.raise or 1))
         frame.mapScreen = spec.screen and true or false
+        if self.spec.pad and frame:GetScript("OnEnter") then
+            -- Hovered by the watcher alone. The pin keeps its mouse motion, so what's under it isn't hovered.
+            frame.padEnter, frame.padLeave = frame:GetScript("OnEnter"), frame:GetScript("OnLeave")
+            frame:SetScript("OnEnter", nil)
+            frame:SetScript("OnLeave", nil)
+            padPins[frame] = self
+        end
         if spec.pass then
             if InCombatLockdown() then
                 unpassed[frame] = spec.pass
@@ -143,13 +154,12 @@ function MapPins.SoftCursor(anyway)
     if softInUse or anyway then return x, y end
 end
 
--- The pin the soft cursor is on is let go (its OnLeave).
+-- The pin the watcher hovers is let go (its OnLeave).
 local function PadLetGo()
     local pin = padPin
     if not pin then return end
     padPin, padOwner = nil, nil
-    local Leave = pin:GetScript("OnLeave")
-    if Leave then Leave(pin) end
+    if pin.padLeave then pin.padLeave(pin) end
 end
 
 -- A set's pins are about to be hidden or given other data: let go of its one, and look again.
@@ -161,34 +171,42 @@ end
 local PAD_EVERY = 0.05
 local PAD_SLACK = 6 -- pixels past a pin's edge that still count as on it
 
+local padFocus -- with the mouse: the pin it's on (the top frame under it), when that's one of these pins
+
 local function PadCheck()
     local cursorX, cursorY = MapPins.SoftCursor()
+    local slack = PAD_SLACK
     if not cursorX then
-        padLastX = nil
-        -- The mouse moved onto the pin the pad was on: it's the mouse's now, so it isn't let go.
-        if padPin and padPin:IsMouseOver() then
-            padPin, padOwner = nil, nil
-            return
-        end
-        return PadLetGo()
+        cursorX, cursorY = GetCursorPosition()
+        slack = 0
     end
-    -- The map pans under a still cursor: its canvas moving counts as the cursor moving.
+    -- The map pans under a still cursor: its canvas moving counts as the cursor moving. A window opening over the pin
+    -- under a still mouse takes the mouse off it, as the game would.
     local canvas = padWatcher:GetParent()
     local left, top = canvas:GetLeft(), canvas:GetTop()
-    if not padDirty and cursorX == padLastX and cursorY == padLastY and left == padLastLeft and top == padLastTop then
+    local covered = padFocus and not padFocus:IsMouseMotionFocus()
+    if not (padDirty or covered) and cursorX == padLastX and cursorY == padLastY and left == padLastLeft
+        and top == padLastTop then
         return
     end
     padLastX, padLastY, padLastLeft, padLastTop, padDirty = cursorX, cursorY, left, top, false
+    padFocus = nil
     local best, bestSet, bestDistance
     for set in pairs(padSets) do
         for _, pool in pairs(set.pools) do
             for i = 1, pool.used do
                 local pin = pool[i]
                 local x, y = pin:GetCenter()
-                if x and pin:GetScript("OnEnter") then
+                if x and pin.padEnter then
                     local scale = pin:GetEffectiveScale()
-                    local reach = (math.max(pin:GetWidth(), pin:GetHeight()) * 0.5 + PAD_SLACK) * scale
+                    local half = math.max(pin:GetWidth(), pin:GetHeight()) * 0.5 * scale
+                    local reach = half + slack * scale
                     local dx, dy = x * scale - cursorX, y * scale - cursorY
+                    -- Asked only of the pins the mouse is inside (one or two): no table, unlike GetMouseFoci.
+                    if slack == 0 and not padFocus and math.abs(dx) <= half and math.abs(dy) <= half
+                        and pin:IsMouseMotionFocus() then
+                        padFocus = pin
+                    end
                     local distance = dx * dx + dy * dy
                     if distance <= reach * reach and (not bestDistance or distance < bestDistance) then
                         best, bestSet, bestDistance = pin, set, distance
@@ -197,12 +215,20 @@ local function PadCheck()
             end
         end
     end
+    -- The mouse hovers only while it's on one of these pins (not on the bare map, a window over it or the map's own
+    -- pins); then the nearest middle wins, or that pin if the mouse is in a corner of it, outside every pin's round.
+    if slack == 0 then
+        if not padFocus then
+            best = nil
+        elseif not best then
+            best, bestSet = padFocus, padPins[padFocus]
+        end
+    end
     if best == padPin then return end
     PadLetGo()
     if best then
         padPin, padOwner = best, bestSet
-        local Enter = best:GetScript("OnEnter")
-        if Enter then Enter(best) end
+        best.padEnter(best)
     end
 end
 
@@ -305,7 +331,7 @@ end
 local function LetGoOfTip(self)
     local pin = tipOwner
     if pin and self.layer and pin:GetParent() == self.layer then
-        local Leave = pin:GetScript("OnLeave")
+        local Leave = pin.padLeave or pin:GetScript("OnLeave")
         if Leave then Leave(pin) end
         MapPins.HideTip(pin)
     end
