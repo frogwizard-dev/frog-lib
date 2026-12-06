@@ -1,14 +1,20 @@
 -- FrogLib ButtonSkin: FrogUI's button looks, for any button or icon frame with an `icon` texture
--- (action buttons, FrogUI's totem timers). look.style: "rounded" (the cooldown manager's rounded mask
--- and thin frame), "square", or "classic" (below). The icon sits in a border (look.border pixels,
--- look.borderColor): the dark backing showing round it. `look` is the addon's settings table, read
--- live for the border; the style is set when a button is first dressed (a /reload changes it).
+-- (action buttons, FrogUI's totem timers). look.style: "square", "cropped" (a wide icon: look.crop % of
+-- the button's height off its top and bottom each, 10 when left out), "rounded" (the cooldown
+-- manager's rounded mask and thin frame), "circle", "diamond", "hexagon", "shield" (masks of
+-- FrogLib's own), or "classic" (below). The icon sits in a border (look.border pixels,
+-- look.borderColor): the dark backing showing round it. look.zoom: the % of the icon's own edge
+-- trimmed off each side (8 when left out). `look` is the addon's settings table, read live for the
+-- border, zoom and crop; the style is set when a button is first dressed (a /reload changes it).
 -- What's kept per button lives in this part's own table, never on Blizzard's (secure) buttons.
 
-local ButtonSkin = FrogLib:Module("ButtonSkin", 2) -- 2: state off the buttons, SetSlot/IsClassic; Blizzard's
--- flash, borders and highlights fitted to the icon
+local ADDON = ...
+local ButtonSkin = FrogLib:Module("ButtonSkin", 3) -- 2: state off the buttons, SetSlot/IsClassic; Blizzard's
+-- flash, borders and highlights fitted to the icon; 3: cropped and the shapes, look.zoom and look.crop, Face
 if not ButtonSkin then return end
 
+local issecret = FrogLib.issecret
+local max, min = math.max, math.min
 local MASK = "UI-HUD-CoolDownManager-Mask"
 local OVERLAY = "UI-HUD-CoolDownManager-IconOverlay"
 local SWIPE = "Interface\\HUD\\UI-HUD-CoolDownManager-Icon-Swipe"
@@ -16,23 +22,57 @@ local COOLDOWNS = { "cooldown", "chargeCooldown", "lossOfControlCooldown" }
 -- Blizzard's own effects on an action button, drawn at their atlas's size from the corner: the red
 -- auto-attack flash, the equipped item's border, the new-action and proc highlights. Fitted to the icon.
 local EFFECTS = { "Flash", "Border", "NewActionTexture", "SpellHighlightTexture" }
+local OVER_ICON = { "GetHighlightTexture", "GetCheckedTexture", "GetPushedTexture" }
+local FRAME_ART = { "SlotArt", "SlotBackground" }
+-- Text Blizzard ties to the button's corners, which a cropped button's band takes instead.
+local TEXT = { "HotKey", "Count", "Name" }
+local ZOOM, CROP = 8, 10 -- look.zoom and look.crop when left out, in %
 
--- [button] = { look, mask, outer, overlay, back, ring, classic, slot }
+-- The masks of the shaped looks, by style: white, the shape in the alpha channel, as wide or as tall as their square
+-- (Media\Shapes, from _tools\make_button_shapes.py). In whichever copy won: one inside an addon (Libs\FrogLib),
+-- or FrogLib on its own.
+local SHAPES_HOME = (ADDON == "FrogLib" and "Interface\\AddOns\\FrogLib\\"
+    or ("Interface\\AddOns\\" .. ADDON .. "\\Libs\\FrogLib\\")) .. "Media\\Shapes\\"
+ButtonSkin.SHAPES = {
+    circle = SHAPES_HOME .. "Circle.tga", diamond = SHAPES_HOME .. "Diamond.tga",
+    hexagon = SHAPES_HOME .. "Hexagon.tga", shield = SHAPES_HOME .. "Shield.tga",
+}
+local SHAPES = ButtonSkin.SHAPES
+-- For the same inset a shape's sides come in less than its box's (a diamond's 1/sqrt(2) as far, a regular hexagon's
+-- sqrt(3)/2, the shield's 0.9, as it's 0.9 of its square wide): its icon goes further in, so its border looks as
+-- thick as a square's. Buffs in a shape use it too.
+ButtonSkin.INSET_SCALE = { diamond = 2 ^ 0.5, hexagon = 2 / 3 ^ 0.5, shield = 1 / 0.9 }
+local INSET_SCALE = ButtonSkin.INSET_SCALE
+
+-- [button] = { look, style, classic, cropped, mask, outer, overlay, back, ring, slot }
 ButtonSkin.states = ButtonSkin.states or setmetatable({}, { __mode = "k" })
 ButtonSkin.masked = ButtonSkin.masked or setmetatable({}, { __mode = "k" }) -- [region] = masked already
 local states, masked = ButtonSkin.states, ButtonSkin.masked
 
--- Inside the border (the Classic look has its slot art for one instead).
-local function Fit(region, button)
-    region:ClearAllPoints()
-    local look = states[button].look
-    local inset = look.style == "classic" and 0 or (look.border or 0)
-    region:SetPoint("TOPLEFT", button, "TOPLEFT", inset, -inset)
-    region:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -inset, inset)
+-- The border's inset (the shape's), how far the face's band sits in from the top and bottom (a cropped
+-- button's, else 0), and how tall the icon inside the border is for its width (for its crop).
+local function Measure(button, state)
+    local look = state.look
+    local inset = (look.border or 0) * (INSET_SCALE[state.style] or 1)
+    if not state.cropped then return inset, 0, 1 end
+    local width, height = button:GetSize()
+    if not (width and height) or issecret(width) or issecret(height) or width - 2 * inset < 1 then
+        return inset, 0, 1
+    end
+    -- At least a pixel of icon, whatever the crop and border.
+    local band = max(0, min(height * (look.crop or CROP) / 100, (height - 2 * inset - 1) / 2))
+    return inset, band, (height - 2 * band - 2 * inset) / (width - 2 * inset)
 end
 
--- The rounded mask, once per region: the icon's (inside the border) for the icon and its
--- highlights, or `mask` (the backing's, the whole button).
+-- Inside the border, on the face.
+local function Fit(region, button, inset, band)
+    region:ClearAllPoints()
+    region:SetPoint("TOPLEFT", button, "TOPLEFT", inset, -(inset + band))
+    region:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -inset, inset + band)
+end
+
+-- The masks, once per region: the icon's (inside the border) for the icon and its highlights, or
+-- `mask` (the backing's, the whole face).
 local function Mask(region, button, mask)
     mask = mask or states[button].mask
     if not (mask and region and region.AddMaskTexture) or masked[region] then return end
@@ -52,10 +92,27 @@ local function FitOverlay(button)
     overlay:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", width * 9 / 50, -height * 8 / 50)
 end
 
+-- How far a dressed button's face sits in from its top and its bottom, in its own units: a cropped button's band,
+-- else 0 (FrogUI's and Kit's wells fit it).
+function ButtonSkin.Band(button)
+    local state = states[button]
+    if not (state and state.look and state.cropped) then return 0 end
+    local _, band = Measure(button, state)
+    return band
+end
+
 -- Whether the button wears the Classic look.
 function ButtonSkin.IsClassic(button)
     local state = states[button]
     return state ~= nil and state.classic == true
+end
+
+-- The region a dressed button's look fills (its backing): the whole button, or a cropped one's band. Text that
+-- belongs on the icon can be anchored to it. nil for the Classic look or a button not dressed.
+function ButtonSkin.Face(button)
+    local state = states[button]
+    if not (state and state.look) or state.classic then return nil end
+    return state.back
 end
 
 -- The icon's size inside the Classic slot (FrogUI's wells: 36/42 of the step to the next button, as Classic's 36px
@@ -105,7 +162,7 @@ end
 function ButtonSkin.ClassicRestyle(button)
     local state = states[button]
     if not state then return end
-    for _, key in ipairs({ "SlotArt", "SlotBackground" }) do
+    for _, key in ipairs(FRAME_ART) do
         if button[key] then button[key]:SetAlpha(0) end
     end
     local icon, width = button.icon, Slot(button)
@@ -121,7 +178,7 @@ function ButtonSkin.ClassicRestyle(button)
         pushed:SetTexCoord(0, 1, 0, 1)
     end
     -- Everything else over the icon, at its size.
-    for _, get in ipairs({ "GetPushedTexture", "GetHighlightTexture", "GetCheckedTexture" }) do
+    for _, get in ipairs(OVER_ICON) do
         local region = button[get] and button[get](button)
         if region then
             region:ClearAllPoints()
@@ -167,12 +224,16 @@ local function ClassicSkin(button, state)
     button:HookScript("OnSizeChanged", ButtonSkin.ClassicRestyle)
 end
 
--- Blizzard's effects inside the border, masked round in the rounded look.
-local function FitEffects(button)
+------------------------------------------------------------------------------
+-- The other looks
+------------------------------------------------------------------------------
+
+-- Blizzard's effects inside the border, cut to the shape by the icon's mask.
+local function FitEffects(button, inset, band)
     for _, key in ipairs(EFFECTS) do
         local region = button[key]
         if region then
-            Fit(region, button)
+            Fit(region, button, inset, band)
             Mask(region, button)
         end
     end
@@ -181,7 +242,7 @@ end
 -- The parts Blizzard puts back whenever it redraws a button (UpdateButtonArt): its frame art
 -- and its pushed texture.
 local function Restyle(button)
-    for _, key in ipairs({ "SlotArt", "SlotBackground" }) do
+    for _, key in ipairs(FRAME_ART) do
         if button[key] then button[key]:SetAlpha(0) end
     end
     local normal = button.GetNormalTexture and button:GetNormalTexture()
@@ -189,9 +250,60 @@ local function Restyle(button)
     local pushed = button.GetPushedTexture and button:GetPushedTexture()
     if pushed then
         pushed:SetColorTexture(1, 1, 1, 0.25)
-        Fit(pushed, button)
+        Fit(pushed, button, Measure(button, states[button]))
         Mask(pushed, button)
     end
+end
+
+-- The icon's own art trimmed by the zoom, and a cropped icon's top and bottom so it keeps its proportions.
+local function Crop(button, state, ratio)
+    local zoom = (state.look.zoom or ZOOM) / 100
+    local low, high = zoom, 1 - zoom
+    if state.cropped then
+        local half = min(0.5, (high - low) * ratio / 2) -- (a band taller than wide stretches the icon a little)
+        button.icon:SetTexCoord(low, high, 0.5 - half, 0.5 + half)
+    else
+        button.icon:SetTexCoord(low, high, low, high)
+    end
+end
+
+-- A cropped button's text on its band: whatever of the key, count and macro name Blizzard tied to the button itself
+-- keeps its points and offsets, on the band instead. Blizzard ties the key to the button again whenever the bindings
+-- change (UpdateHotkeys), so this runs after that too.
+local points = {} -- one text's points while they're moved (reused)
+local function TextOnBand(button)
+    local back = states[button].back
+    for _, key in ipairs(TEXT) do
+        local text = button[key]
+        local count = text and text.GetNumPoints and text:GetNumPoints() or 0
+        local moved = false
+        for i = 1, count do
+            local point, relativeTo, relativePoint, x, y = text:GetPoint(i)
+            if relativeTo == button then moved = true end
+            local base = (i - 1) * 5
+            points[base + 1], points[base + 2], points[base + 3], points[base + 4], points[base + 5] =
+                point, relativeTo == button and back or relativeTo, relativePoint, x, y
+        end
+        if moved then
+            text:ClearAllPoints()
+            for i = 1, count do
+                local base = (i - 1) * 5
+                text:SetPoint(points[base + 1], points[base + 2], points[base + 3], points[base + 4], points[base + 5])
+            end
+        end
+    end
+end
+
+-- A cropped button's proc glow, which Blizzard makes at its first proc, 1.4 times the button each way (and never
+-- sizes again): 1.4 times the band tall instead. Once, for every button (ShowAlert is the spell alert manager's).
+local function FitAlert(_, button)
+    local state = states[button]
+    local alert = state and state.cropped and button.SpellActivationAlert
+    if not alert then return end
+    local width, height = button:GetSize()
+    if issecret(width) or issecret(height) then return end
+    local _, band = Measure(button, state)
+    alert:SetSize(width * 1.4, (height - 2 * band) * 1.4)
 end
 
 -- Dresses `button` in `look` (once; later calls do nothing).
@@ -203,28 +315,42 @@ function ButtonSkin.Skin(button, look)
         states[button] = state
     end
     state.look = look
-    if look.style == "classic" then
+    local style = look.style
+    state.style = style
+    if style == "classic" then
         state.classic = true
         ClassicSkin(button, state)
         return
     end
-    local rounded = look.style == "rounded"
+    local shape = SHAPES[style]
+    state.cropped = style == "cropped"
 
     local icon = button.icon
     if button.IconMask then pcall(icon.RemoveMaskTexture, icon, button.IconMask) end
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) -- trims the icon's own baked-in border
-    Fit(icon, button)
 
-    if rounded then
+    -- Behind the icon, the face (the whole button, or a cropped one's band): the border round it, and the look of
+    -- an empty slot.
+    local back = button:CreateTexture(nil, "BACKGROUND", nil, -8)
+    back:SetAllPoints(button)
+    state.back = back
+
+    if style == "rounded" or shape then
         local mask = button:CreateMaskTexture()
-        mask:SetAtlas(MASK)
-        mask:SetAllPoints(icon)
-        state.mask = mask
-        Mask(icon, button)
         local outer = button:CreateMaskTexture()
-        outer:SetAtlas(MASK)
-        outer:SetAllPoints(button)
-        state.outer = outer
+        if shape then
+            mask:SetTexture(shape, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+            outer:SetTexture(shape, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+        else
+            mask:SetAtlas(MASK)
+            outer:SetAtlas(MASK)
+        end
+        mask:SetAllPoints(icon)
+        outer:SetAllPoints(back)
+        state.mask, state.outer = mask, outer
+        Mask(icon, button)
+        Mask(back, button, outer)
+    end
+    if style == "rounded" then
         local overlay = button:CreateTexture(nil, "OVERLAY", nil, -1)
         overlay:SetAtlas(OVERLAY)
         state.overlay = overlay
@@ -232,52 +358,69 @@ function ButtonSkin.Skin(button, look)
         button:HookScript("OnSizeChanged", FitOverlay)
     end
 
-    -- Behind the icon, the whole button: the border round it, and the look of an empty slot.
-    local back = button:CreateTexture(nil, "BACKGROUND", nil, -8)
-    back:SetAllPoints(button)
-    state.back = back
-    Mask(back, button, state.outer)
-
     local highlight = button.GetHighlightTexture and button:GetHighlightTexture()
     if highlight then
         highlight:SetColorTexture(1, 1, 1, 0.15)
-        Fit(highlight, button)
         Mask(highlight, button)
     end
     local checked = button.GetCheckedTexture and button:GetCheckedTexture()
     if checked then
         checked:SetColorTexture(1, 0.82, 0.3, 0.3)
-        Fit(checked, button)
         Mask(checked, button)
     end
+    -- The swipe in the look's shape: the cooldown manager's rounded one, or the shape's own mask.
+    local swipe = shape or (style == "rounded" and SWIPE)
     for _, key in ipairs(COOLDOWNS) do
         local cd = button[key]
-        if cd then
-            Fit(cd, button)
-            -- The cooldown manager's rounded sweep, so the swipe follows the corners.
-            if rounded and cd.SetSwipeTexture then pcall(cd.SetSwipeTexture, cd, SWIPE) end
-        end
+        if cd and swipe and cd.SetSwipeTexture then pcall(cd.SetSwipeTexture, cd, swipe) end
+        if cd and style == "circle" and cd.SetUseCircularEdge then pcall(cd.SetUseCircularEdge, cd, true) end
     end
-    FitEffects(button)
+
+    if state.cropped then
+        -- The key and count's own frame over the button, and the text tied to the button itself, on the band.
+        local overlay = button.TextOverlayContainer
+        if overlay then
+            overlay:ClearAllPoints()
+            overlay:SetAllPoints(back)
+        end
+        TextOnBand(button)
+        if button.UpdateHotkeys then hooksecurefunc(button, "UpdateHotkeys", TextOnBand) end
+        local alerts = _G.ActionButtonSpellAlertManager
+        if not ButtonSkin.alertsHooked and alerts and alerts.ShowAlert then
+            ButtonSkin.alertsHooked = true
+            hooksecurefunc(alerts, "ShowAlert", FitAlert)
+        end
+        -- The band is a share of the button's height. (Edit Mode's icon size scales an action button's container,
+        -- not the button: this is for frames sized directly, such as Kit's totem timers.)
+        button:HookScript("OnSizeChanged", ButtonSkin.Refit)
+    end
 
     Restyle(button)
     if button.UpdateButtonArt then hooksecurefunc(button, "UpdateButtonArt", Restyle) end
     ButtonSkin.Refit(button)
 end
 
--- The border's thickness and colour, on a dressed button (live, from its look).
+-- The border's thickness and colour, the zoom and the crop, on a dressed button (live, from its look).
 function ButtonSkin.Refit(button)
     local state = states[button]
     if not (state and state.look) or state.classic then return end
     local color = state.look.borderColor
-    state.back:SetColorTexture(color.r, color.g, color.b, color.a or 0.9)
-    Fit(button.icon, button)
-    for _, get in ipairs({ "GetHighlightTexture", "GetCheckedTexture", "GetPushedTexture" }) do
+    local back = state.back
+    back:SetColorTexture(color.r, color.g, color.b, color.a or 0.9)
+    local inset, band, ratio = Measure(button, state)
+    if state.cropped then
+        back:ClearAllPoints()
+        back:SetPoint("TOPLEFT", button, "TOPLEFT", 0, -band)
+        back:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 0, band)
+    end
+    Fit(button.icon, button, inset, band)
+    Crop(button, state, ratio)
+    for _, get in ipairs(OVER_ICON) do
         local region = button[get] and button[get](button)
-        if region then Fit(region, button) end
+        if region then Fit(region, button, inset, band) end
     end
     for _, key in ipairs(COOLDOWNS) do
-        if button[key] then Fit(button[key], button) end
+        if button[key] then Fit(button[key], button, inset, band) end
     end
-    FitEffects(button)
+    FitEffects(button, inset, band)
 end

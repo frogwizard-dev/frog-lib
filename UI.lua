@@ -3,11 +3,11 @@
 -- up here each time, so a newer copy of FrogLib's apply to it, and an addon can add its own fields.
 -- A control's setting is get and set functions, or a settings table and a key in it.
 
-local UI = FrogLib:Module("UI", 9) -- 2: "Drop shadow" among the outlines; 3: UI.Column, sidebar windows;
+local UI = FrogLib:Module("UI", 10) -- 2: "Drop shadow" among the outlines; 3: UI.Column, sidebar windows;
 -- 4: a search box on tabbed windows; 5: controls bound to a settings table and key; 6: pages built when
 -- first shown; 7: the aura picker's refusal in combat shown on screen (Util.Warn), not in chat;
 -- 8: a sidebar window's search opens the closed sections its hits are in; 9: its list scrolls, page
--- scroll bars only when there's more to see
+-- scroll bars only when there's more to see; 10: scroll lists with taller rows
 if not UI then return end
 
 UI.Controls = UI.Controls or {}
@@ -333,8 +333,8 @@ end
 
 local LIST_ROW_HEIGHT = 26
 
--- A mouse-wheel scroll list of icon + text rows; callers add their own buttons per row.
-function Controls.ScrollList(_, parent, width, height)
+-- A mouse-wheel scroll list of icon + text rows (rowHeight, 26 by default); callers add their own buttons per row.
+function Controls.ScrollList(_, parent, width, height, rowHeight)
     local scroll = CreateFrame("ScrollFrame", nil, parent)
     scroll:SetSize(width, height)
     local back = scroll:CreateTexture(nil, "BACKGROUND")
@@ -346,20 +346,21 @@ function Controls.ScrollList(_, parent, width, height)
     scroll:EnableMouseWheel(true)
     scroll:SetScript("OnMouseWheel", function(self, delta)
         local max = math.max(0, child:GetHeight() - self:GetHeight())
-        self:SetVerticalScroll(math.max(0, math.min(max, self:GetVerticalScroll() - delta * LIST_ROW_HEIGHT)))
+        self:SetVerticalScroll(math.max(0, math.min(max, self:GetVerticalScroll() - delta * self.rowHeight)))
     end)
-    scroll.child, scroll.rows, scroll.w = child, {}, width
+    scroll.child, scroll.rows, scroll.w, scroll.rowHeight = child, {}, width, rowHeight or LIST_ROW_HEIGHT
     return scroll
 end
 
 -- The list's rows for `items`: setup(row, item, i) fills each (row.icon, row.text).
 function Controls.FillList(kit, scroll, items, setup)
+    local height = scroll.rowHeight or LIST_ROW_HEIGHT -- (a list an older copy made has none)
     for i, item in ipairs(items) do
         local row = scroll.rows[i]
         if not row then
             row = CreateFrame("Frame", nil, scroll.child)
-            row:SetSize(scroll.w - 8, LIST_ROW_HEIGHT)
-            row:SetPoint("TOPLEFT", 4, -(i - 1) * LIST_ROW_HEIGHT - 2)
+            row:SetSize(scroll.w - 8, height)
+            row:SetPoint("TOPLEFT", 4, -(i - 1) * height - 2)
             row.icon = row:CreateTexture(nil, "ARTWORK")
             row.icon:SetSize(22, 22)
             row.icon:SetPoint("LEFT")
@@ -375,7 +376,7 @@ function Controls.FillList(kit, scroll, items, setup)
         row:Show()
     end
     for i = #items + 1, #scroll.rows do scroll.rows[i]:Hide() end
-    scroll.child:SetHeight(math.max(1, #items * LIST_ROW_HEIGHT + 4))
+    scroll.child:SetHeight(math.max(1, #items * height + 4))
     local max = math.max(0, scroll.child:GetHeight() - scroll:GetHeight())
     if scroll:GetVerticalScroll() > max then scroll:SetVerticalScroll(max) end
 end

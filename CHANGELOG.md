@@ -1,5 +1,14 @@
 # FrogLib
 
+## 1.24.0
+
+For Busted 0.1.0 and Kit (Captain's Log and XIVExp use it too).
+
+- Util (module 4): Util.Pattern(template, whole) turns one of the game's message templates (LOOT_ROLL_NEED, LOOT_ITEM_SELF...) into a Lua pattern that reads its values back out of a chat line: %s and %d become captures, everything else is matched as it is, and with whole the pattern is anchored at the end too (a template ending in %s needs it). Languages that number their values (%2$s before %1$s) get a second return saying which value each capture holds. A third return gives each capture's kind ("s" or "d"), so a caller can tell the values apart without reading the template again. Captain's Log (two copies) and XIVExp had their own; they use this one now.
+- Util: Util.GamepadUI(), whether the game's gamepad interface is on (Busted leaves the roll frames alone under it).
+- UI (module 10): UI.ScrollList takes a row height (26 when left out), for lists whose rows hold two lines.
+- ButtonSkin (module 3), for Kit: more button looks. "cropped" is a wide icon: a band across the button's middle, look.crop % of its height off the top and the bottom each (10 when left out), the icon trimmed to keep its proportions, and an action button's key, count and macro name moved onto the band. "circle", "diamond", "hexagon" and "shield" cut the icon, its border and highlights, and the cooldown swipe to the shape, with masks of FrogLib's own (Media\Shapes, drawn by _tools\make_button_shapes.py). look.zoom sets how much of each icon's own edge is trimmed (8%, as before, when left out). Zoom, crop and border change live through Refit; the style is still set when a button is first dressed. The diamond, hexagon and shield borders are widened by ButtonSkin.INSET_SCALE so they look as thick as the square's (Kit's buffs use it too). A cropped button's proc glow is sized to its band. ButtonSkin.Face(button) gives the region a dressed button's look fills, for text that belongs on the icon, and ButtonSkin.Band(button) how far a cropped button's band sits in from its top and bottom (0 otherwise), for art drawn round it. The square, rounded and Classic looks are unchanged.
+
 ## 1.23.0
 
 For Jerry's All-in-one 0.1.1.

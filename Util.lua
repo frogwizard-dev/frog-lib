@@ -1,6 +1,6 @@
 -- FrogLib Util: small things every addon needs.
 
-local Util = FrogLib:Module("Util", 3) -- 2: Knows; 3: Say, Warn, and printing waits for the end of combat
+local Util = FrogLib:Module("Util", 4) -- 2: Knows; 3: Say, Warn, printing waits out combat; 4: Pattern, GamepadUI
 if not Util then return end
 
 local BANK = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
@@ -51,6 +51,41 @@ function Util.Merge(source, target)
             target[key] = value
         end
     end
+end
+
+-- A Lua pattern reading a chat line's values back out by the game's template (%s, %d as captures; whole: anchored at
+-- the end too, which a template ending in %s needs), the order its captures hold (numbered %2$s; else nil), kinds.
+local MAGIC = "[%^%$%(%)%%%.%[%]%*%+%-%?]"
+function Util.Pattern(template, whole)
+    local parts, order, kinds, numbered, captures = { "^" }, {}, {}, false, 0
+    local i, size = 1, #template
+    while i <= size do
+        local start, stop, index, kind = template:find("^%%(%d+)%$([sd])", i)
+        if not start then start, stop, kind = template:find("^%%[%-%d%.]*([sdi%%])", i) end
+        if not start then -- a lone % or any other character, matched as it is
+            local char = template:sub(i, i)
+            parts[#parts + 1] = char:find(MAGIC) and "%" .. char or char
+            i = i + 1
+        elseif kind == "%" then
+            parts[#parts + 1] = "%%"
+            i = stop + 1
+        else
+            captures = captures + 1
+            order[captures] = tonumber(index) or captures
+            numbered = numbered or index ~= nil
+            kinds[captures] = kind == "s" and "s" or "d"
+            parts[#parts + 1] = kind == "s" and "(.-)" or "(%-?%d+)"
+            i = stop + 1
+        end
+    end
+    if whole then parts[#parts + 1] = "$" end
+    return table.concat(parts), numbered and order or nil, kinds
+end
+
+-- Whether the game's gamepad interface is on (it has frames of its own: the roll frames, the bags).
+function Util.GamepadUI()
+    local enabled = InputUtil and InputUtil.IsGamepadUIEnabled
+    return enabled ~= nil and enabled() == true
 end
 
 -- A deep copy (the value itself when it isn't a table).
