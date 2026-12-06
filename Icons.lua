@@ -3,7 +3,8 @@
 -- font string's text ("|T...RaidTargetingIcon_%d:size|t"), which SetFormattedText fills in
 -- engine-side; a secret "no mark" fails to format, and shows nothing.
 
-local Icons = FrogLib:Module("Icons", 3) -- 2: a failed mark clears the text; 3: markup and atlases kept
+local Icons = FrogLib:Module("Icons", 4) -- 2: a failed mark clears the text; 3: markup and atlases kept;
+-- 4: PREVIEW.pvp
 if not Icons then return end
 
 local Safe = FrogLib.Safe
@@ -73,6 +74,16 @@ function Icons.SetClass(texture, class)
     return true
 end
 
+-- A faction's PvP badge, or the free-for-all one for any other faction (nil too).
+local function PvPBadge(texture, faction)
+    if faction == "Horde" or faction == "Alliance" then
+        Icons.Set(texture, "UI-HUD-UnitFrame-Player-PVP-" .. faction .. "Icon",
+            "Interface\\TargetingFrame\\UI-PVP-" .. faction, PVP_COORDS)
+    else
+        Icons.Set(texture, "UI-HUD-UnitFrame-Player-PVP-FFAIcon", "Interface\\TargetingFrame\\UI-PVP-FFA", PVP_COORDS)
+    end
+end
+
 local function Leader(texture)
     Icons.Set(texture, "UI-HUD-UnitFrame-Player-Group-LeaderIcon", "Interface\\GroupFrame\\UI-Group-LeaderIcon")
 end
@@ -109,14 +120,13 @@ end
 function SHOW.pvp(texture, unit)
     if not Safe(UnitIsPlayer(unit)) then return false end
     if Safe(UnitIsPVPFreeForAll(unit)) then
-        Icons.Set(texture, "UI-HUD-UnitFrame-Player-PVP-FFAIcon", "Interface\\TargetingFrame\\UI-PVP-FFA", PVP_COORDS)
+        PvPBadge(texture, nil)
         return true
     end
     if Safe(UnitIsPVP(unit)) then
         local faction = Safe(UnitFactionGroup(unit))
         if faction == "Horde" or faction == "Alliance" then
-            Icons.Set(texture, "UI-HUD-UnitFrame-Player-PVP-" .. faction .. "Icon",
-                "Interface\\TargetingFrame\\UI-PVP-" .. faction, PVP_COORDS)
+            PvPBadge(texture, faction)
             return true
         end
     end
@@ -136,7 +146,7 @@ function SHOW.class(texture, unit)
     return Icons.SetClass(texture, Safe(class))
 end
 
--- PREVIEW[key](region, size) -> true, with a sample set (raid, leader, class).
+-- PREVIEW[key](region, size) -> true, with a sample set (raid, leader, class, pvp: your own faction's badge).
 Icons.PREVIEW = {
     raid = function(fontString, size) return Icons.SetRaidMark(fontString, 1, size) end,
     leader = function(texture)
@@ -144,4 +154,8 @@ Icons.PREVIEW = {
         return true
     end,
     class = function(texture) return Icons.SetClass(texture, "PALADIN") end,
+    pvp = function(texture)
+        PvPBadge(texture, Safe(UnitFactionGroup("player")))
+        return true
+    end,
 }

@@ -1,5 +1,11 @@
 # FrogLib
 
+## 1.26.0
+
+For XIVPlayer 0.11.0.
+
+- Icons (module 4): Icons.PREVIEW.pvp, a sample PvP badge (your own faction's) for a frame shown unlocked, so it can be placed. XIVPlayer's new PvP flag uses it; XIVTarget's unlocked sample now shows its PvP icon too.
+
 ## 1.25.0
 
 For XIVPlayer 0.10.3 and Personal Resource Tweaks 0.8.7.
