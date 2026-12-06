@@ -1,6 +1,7 @@
 -- FrogLib Util: small things every addon needs.
 
-local Util = FrogLib:Module("Util", 4) -- 2: Knows; 3: Say, Warn, printing waits out combat; 4: Pattern, GamepadUI
+local Util = FrogLib:Module("Util", 5) -- 2: Knows; 3: Say, Warn, printing waits out combat; 4: Pattern, GamepadUI;
+-- 5: SpellIDTooltips
 if not Util then return end
 
 local BANK = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
@@ -125,6 +126,31 @@ function Util.Warn(text)
         UIErrorsFrame:AddMessage(text, 1, 0.3, 0.3, 1)
     else
         FrogLib.Util.Say(text)
+    end
+end
+
+-- "Spell ID: 123" on aura and spell tooltips, so adding a spell to a list is "hover, read, type". Each addon passes a
+-- function saying whether its player wants the line; it shows while any of them does, once however many ask. The
+-- askers live on the shared Util table and the hook looks AddSpellID up on each call, so a newer copy takes over.
+function Util.SpellIDTooltips(wanted)
+    if not (TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum.TooltipDataType) then return end
+    Util.idAskers = Util.idAskers or {}
+    table.insert(Util.idAskers, wanted)
+    if Util.idHooked then return end
+    Util.idHooked = true
+    local function AddID(tooltip, data) FrogLib.Util.AddSpellID(tooltip, data) end
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.UnitAura, AddID)
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Spell, AddID)
+end
+
+function Util.AddSpellID(tooltip, data)
+    local id = data and data.id
+    if FrogLib.issecret(id) or not id then return end
+    for _, wanted in ipairs(Util.idAskers) do
+        if wanted() then
+            tooltip:AddLine("Spell ID: " .. id, 0.5, 0.8, 1)
+            return
+        end
     end
 end
 

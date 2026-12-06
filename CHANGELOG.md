@@ -1,5 +1,11 @@
 # FrogLib
 
+## 1.25.0
+
+For XIVPlayer 0.10.3 and Personal Resource Tweaks 0.8.7.
+
+- Util (module 5): Util.SpellIDTooltips(wanted) puts "Spell ID: 123" on aura and spell tooltips, which XIVPlayer and Personal Resource Tweaks each added with a copy of their own. Each addon passes a function saying whether its player wants the line (both now have a setting for it); the line shows while any of them does, and only once with both loaded.
+
 ## 1.24.0
 
 For Busted 0.1.0 and Kit (Captain's Log and XIVExp use it too).
