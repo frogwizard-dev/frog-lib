@@ -3,11 +3,13 @@
 -- up here each time, so a newer copy of FrogLib's apply to it, and an addon can add its own fields.
 -- A control's setting is get and set functions, or a settings table and a key in it.
 
-local UI = FrogLib:Module("UI", 10) -- 2: "Drop shadow" among the outlines; 3: UI.Column, sidebar windows;
+local UI = FrogLib:Module("UI", 12) -- 2: "Drop shadow" among the outlines; 3: UI.Column, sidebar windows;
 -- 4: a search box on tabbed windows; 5: controls bound to a settings table and key; 6: pages built when
 -- first shown; 7: the aura picker's refusal in combat shown on screen (Util.Warn), not in chat;
 -- 8: a sidebar window's search opens the closed sections its hits are in; 9: its list scrolls, page
--- scroll bars only when there's more to see; 10: scroll lists with taller rows
+-- scroll bars only when there's more to see; 10: scroll lists with taller rows;
+-- 11: wopts.news, a What's new page (FrogLib News); 12: numbers typed into steppers, sliders and pairs, and
+-- UI.Position (a frame's place as x and y)
 if not UI then return end
 
 UI.Controls = UI.Controls or {}
@@ -78,40 +80,108 @@ function Controls.Checkbox(kit, parent, text, get, set)
     return checkbox
 end
 
--- - value +; shift-click: ten steps. format: how the value shows ("%.2f").
+-- How many decimals a step has (0.05: 2; 1, 2 or 10: none). Typed numbers keep that many, so a step of 2 still
+-- takes 101 typed, and one of 0.05 takes 1.23.
+local function Decimals(step)
+    local fraction = string.format("%.6g", step):match("%.(%d+)$")
+    return fraction and #fraction or 0
+end
+
+local function Round(value, decimals)
+    local scale = 10 ^ decimals
+    return math.floor(value * scale + 0.5) / scale
+end
+
+-- The first number in typed text ("12", "-0.5", "50%", "1,5"), or nil.
+local function ReadNumber(text)
+    local sign, digits = text:gsub(",", "."):match("(%-?)%+?(%d*%.?%d+)")
+    return digits and tonumber(sign .. digits)
+end
+
+-- A box showing a number that can be typed over: Enter, Tab, a click anywhere else or the window closing hands
+-- the number to apply(value) (text holding none is ignored), Escape puts the shown one back. Returns the box and
+-- Show(), which writes text() into it unless it's being typed in. fontObject: GameFontHighlight when left out.
+-- box.tabTo: a box Tab moves on to.
+local function NumberBox(parent, width, text, apply, fontObject)
+    local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+    box:SetSize(width, 20)
+    box:SetAutoFocus(false)
+    box:SetMaxLetters(10)
+    box:SetFontObject(fontObject or "GameFontHighlight")
+    box:SetJustifyH("CENTER")
+    local function Show(force)
+        if box:HasFocus() and not force then return end
+        local shown = text()
+        if box:GetText() ~= shown then box:SetText(shown) end
+    end
+    local cancelled = false
+    box:SetScript("OnEnterPressed", box.ClearFocus)
+    box:SetScript("OnTabPressed", function()
+        if box.tabTo then box.tabTo:SetFocus() else box:ClearFocus() end
+    end)
+    box:SetScript("OnEscapePressed", function()
+        cancelled = true
+        box:ClearFocus()
+    end)
+    -- Never left holding the keyboard once its window has gone, or after a click elsewhere (heard only while typing).
+    box:SetScript("OnHide", box.ClearFocus)
+    box:SetScript("OnEditFocusGained", function()
+        box:HighlightText()
+        box:RegisterEvent("GLOBAL_MOUSE_DOWN")
+    end)
+    box:SetScript("OnEvent", function()
+        if not box:IsMouseOver() then box:ClearFocus() end
+    end)
+    box:SetScript("OnEditFocusLost", function()
+        box:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+        box:HighlightText(0, 0)
+        local value = not cancelled and ReadNumber(box:GetText())
+        cancelled = false
+        if value then apply(value) end
+        Show(true)
+    end)
+    return box, Show
+end
+
+-- - value +; the value can be typed too. Shift-click: ten steps. format: how the value shows ("%.2f").
 function Controls.Stepper(kit, parent, text, min, max, step, get, set, format)
     get, set = Bind(get, set)
-    local column = Column(kit)
+    local column, decimals = Column(kit), Decimals(step)
     local control = CreateFrame("Frame", nil, parent)
     control:SetSize(column + 150, 24)
     Controls.Label(kit, control, text, "GameFontHighlight"):SetPoint("LEFT", 4, 0)
     local minus = Controls.Button(kit, control, "-", 24)
     minus:SetPoint("LEFT", column, 0)
-    local valueText = Controls.Label(kit, control, "", "GameFontHighlight")
-    valueText:SetWidth(44)
-    valueText:SetPoint("LEFT", minus, "RIGHT", 4, 0)
+    local function Set(value)
+        value = Round(math.max(min, math.min(max, value)), decimals)
+        if value == get() then return end
+        set(value)
+        Refresh(kit)
+    end
+    local box, Show = NumberBox(control, 40, function()
+        return format and string.format(format, get()) or tostring(get())
+    end, Set)
+    box:SetPoint("LEFT", minus, "RIGHT", 8, 0)
     local plus = Controls.Button(kit, control, "+", 24)
-    plus:SetPoint("LEFT", valueText, "RIGHT", 4, 0)
-    local function Show() valueText:SetText(format and string.format(format, get()) or get()) end
+    plus:SetPoint("LEFT", box, "RIGHT", 4, 0)
     local function Change(delta)
         if IsShiftKeyDown() then delta = delta * 10 end
-        local value = math.max(min, math.min(max, get() + delta))
-        set(math.floor(value / step + 0.5) * step)
-        Show()
-        Refresh(kit)
+        Set(get() + delta)
+        Show(true)
     end
     minus:SetScript("OnClick", function() Change(-step) end)
     plus:SetScript("OnClick", function() Change(step) end)
-    control:SetScript("OnShow", Show)
+    control:SetScript("OnShow", function() Show() end)
     Show()
+    control.ShowValue = Show
     return control
 end
 
--- A slider with - and +. Top(), if given, works out the top of the range each time it's shown (it
--- can depend on the screen size or another setting).
+-- A slider with - and +, and the value can be typed. Top(), if given, works out the top of the range each time
+-- it's shown (it can depend on the screen size or another setting).
 function Controls.Slider(kit, parent, text, min, max, step, get, set, Top)
     get, set = Bind(get, set)
-    local column = Column(kit)
+    local column, decimals = Column(kit), Decimals(step)
     local control = CreateFrame("Frame", nil, parent)
     control:SetSize(column + 230, 24)
     Controls.Label(kit, control, text, "GameFontHighlight"):SetPoint("LEFT", 4, 0)
@@ -122,32 +192,33 @@ function Controls.Slider(kit, parent, text, min, max, step, get, set, Top)
     if slider.SetObeyStepOnDrag then slider:SetObeyStepOnDrag(true) end
     local minus = Controls.Button(kit, control, "-", 24)
     minus:SetPoint("LEFT", slider, "RIGHT", 6, 0)
-    local valueText = Controls.Label(kit, control, "", "GameFontHighlight")
-    valueText:SetWidth(44)
-    valueText:SetPoint("LEFT", minus, "RIGHT", 2, 0)
-    local plus = Controls.Button(kit, control, "+", 24)
-    plus:SetPoint("LEFT", valueText, "RIGHT", 2, 0)
 
     local updating = false
     local function Highest() return math.max(min, Top and Top() or max) end
-    local function Show()
-        updating = true
-        local highest = Highest()
-        slider:SetMinMaxValues(min, highest)
-        slider:SetValue(math.min(get(), highest))
-        valueText:SetText(get())
-        updating = false
-    end
-    local function Change(value)
+    local Show
+    -- snap: a dragged slider's value, kept to whole steps; typed and nudged ones keep the step's decimals.
+    local function Change(value, snap)
         value = math.max(min, math.min(Highest(), value))
-        value = math.floor(value / step + 0.5) * step
+        value = snap and math.floor(value / step + 0.5) * step or Round(value, decimals)
         if value == get() then return end
         set(value)
         Show()
         Refresh(kit)
     end
+    local box, ShowBox = NumberBox(control, 40, function() return tostring(get()) end, Change)
+    box:SetPoint("LEFT", minus, "RIGHT", 8, 0)
+    local plus = Controls.Button(kit, control, "+", 24)
+    plus:SetPoint("LEFT", box, "RIGHT", 4, 0)
+    Show = function()
+        updating = true
+        local highest = Highest()
+        slider:SetMinMaxValues(min, highest)
+        slider:SetValue(math.min(get(), highest))
+        ShowBox(true)
+        updating = false
+    end
     slider:SetScript("OnValueChanged", function(_, value)
-        if not updating then Change(value) end
+        if not updating then Change(value, true) end
     end)
     local function Nudge(direction)
         Change(get() + direction * step * (IsShiftKeyDown() and 10 or 1))
@@ -277,7 +348,8 @@ function Controls.Help(kit, parent, text, width)
     return help
 end
 
--- A small stepper for a pair on one row: a short label ("x", "y", "inset"), - value +.
+-- A small stepper for a pair on one row: a short label ("x", "y", "inset"), - value +, whole numbers; the value
+-- can be typed too. control.ShowValue() writes the value afresh (not Show: that's the frame's), control.box is its box.
 function Controls.Mini(kit, parent, label, min, max, get, set)
     get, set = Bind(get, set)
     local control = CreateFrame("Frame", nil, parent)
@@ -288,35 +360,138 @@ function Controls.Mini(kit, parent, label, min, max, get, set)
     labelText:SetJustifyH("RIGHT")
     local minus = Controls.Button(kit, control, "-", 20, 20)
     minus:SetPoint("LEFT", 38, 0)
-    local valueText = Controls.Label(kit, control, "", "GameFontHighlightSmall")
-    valueText:SetWidth(36)
-    valueText:SetPoint("LEFT", minus, "RIGHT", 2, 0)
+    local function Set(value)
+        value = Round(math.max(min, math.min(max, value)), 0)
+        if value == get() then return end
+        set(value)
+        Refresh(kit)
+    end
+    local box, Show = NumberBox(control, 36, function() return tostring(get()) end, Set, "GameFontHighlightSmall")
+    box:SetPoint("LEFT", minus, "RIGHT", 7, 0)
     local plus = Controls.Button(kit, control, "+", 20, 20)
-    plus:SetPoint("LEFT", valueText, "RIGHT", 2, 0)
-    local function Show() valueText:SetText(get()) end
+    plus:SetPoint("LEFT", box, "RIGHT", 3, 0)
     local function Change(delta)
         if IsShiftKeyDown() then delta = delta * 10 end -- shift-click: ten steps at once
-        set(math.max(min, math.min(max, get() + delta)))
-        Show()
-        Refresh(kit)
+        Set(get() + delta)
+        Show(true)
     end
     minus:SetScript("OnClick", function() Change(-1) end)
     plus:SetScript("OnClick", function() Change(1) end)
-    control:SetScript("OnShow", Show)
+    control:SetScript("OnShow", function() Show() end)
     Show()
+    control.ShowValue, control.box = Show, box
     return control
 end
 
 -- One row: a label and two small steppers side by side. first, second: { label, min, max, get, set }.
+-- control.first and control.second are the two (Mini's); Tab goes from the first box to the second.
 function Controls.Pair(kit, parent, text, first, second)
     local column = Column(kit)
     local control = CreateFrame("Frame", nil, parent)
     control:SetSize(column + 250, 24)
     Controls.Label(kit, control, text, "GameFontHighlight"):SetPoint("LEFT", 4, 0)
-    Controls.Mini(kit, control, first[1], first[2], first[3], first[4], first[5]):SetPoint("LEFT", column - 60, 0)
+    control.first = Controls.Mini(kit, control, first[1], first[2], first[3], first[4], first[5])
+    control.first:SetPoint("LEFT", column - 60, 0)
     if second then
-        Controls.Mini(kit, control, second[1], second[2], second[3], second[4], second[5]):SetPoint("LEFT", column + 80, 0)
+        control.second = Controls.Mini(kit, control, second[1], second[2], second[3], second[4], second[5])
+        control.second:SetPoint("LEFT", column + 80, 0)
+        control.first.box.tabTo = control.second.box
     end
+    return control
+end
+
+------------------------------------------------------------------------------
+-- A saved place as two numbers: where the frame's middle sits, from the middle of the screen, in UIParent's
+-- units (right and up are +). Worked out from the saved point ({ point, "UIParent", relativePoint, x, y }, as
+-- FrogLib Mover saves it) and the frame's size and scale, not from where the frame is drawn, so a hidden frame
+-- answers too. A drag anchors a frame to whichever ninth of the screen it lands in (TOPLEFT, LEFT, BOTTOM...);
+-- these numbers mean the same whatever that anchor is, and a typed place keeps it.
+------------------------------------------------------------------------------
+
+-- Where a point lies across a frame from its middle, as a share of its size (LEFT -0.5, RIGHT 0.5; BOTTOM -0.5).
+local function Share(point)
+    local x = point:find("LEFT") and -0.5 or point:find("RIGHT") and 0.5 or 0
+    local y = point:find("TOP") and 0.5 or point:find("BOTTOM") and -0.5 or 0
+    return x, y
+end
+
+-- The frame's scale in UIParent's units, its size, and the screen's size.
+local function Measure(frame)
+    local width, height = frame:GetSize()
+    local screenWidth, screenHeight = UIParent:GetSize()
+    return frame:GetEffectiveScale() / UIParent:GetEffectiveScale(), width, height, screenWidth, screenHeight
+end
+
+-- x, y (not rounded).
+local function Centre(frame, point)
+    local scale, width, height, screenWidth, screenHeight = Measure(frame)
+    local shareX, shareY = Share(point[1])
+    local screenX, screenY = Share(point[3])
+    return screenX * screenWidth + (point[4] - shareX * width) * scale,
+        screenY * screenHeight + (point[5] - shareY * height) * scale
+end
+
+-- A new point with `point`'s anchors that puts the frame's middle at x, y (nil leaves that one be), kept on the
+-- screen and on whole screen pixels, as a drag lands (Mover).
+local function PointAt(frame, point, x, y)
+    local scale, width, height, screenWidth, screenHeight = Measure(frame)
+    local shareX, shareY = Share(point[1])
+    local screenX, screenY = Share(point[3])
+    local pixel = FrogLib.Pixel(frame)
+    local function OnPixel(value) return math.floor(value / pixel + 0.5) * pixel end
+    local function Offset(wanted, old, share, screenShare, size, screen)
+        if wanted == nil then return old end
+        local room = math.max(0, (screen - size * scale) / 2)
+        local kept = math.max(-room, math.min(room, wanted))
+        local offset = (kept - screenShare * screen) / scale + share * size
+        local snapped, before = OnPixel(offset), OnPixel(old)
+        -- A move of less than half a pixel still moves one, so - and + never stick on a large-pixel screen (but
+        -- not past the screen's edge).
+        if snapped == before and kept == wanted and math.abs(offset - old) > pixel * 0.1 then
+            snapped = before + (offset > old and pixel or -pixel)
+        end
+        return snapped
+    end
+    return { point[1], "UIParent", point[3],
+        Offset(x, point[4], shareX, screenX, width, screenWidth),
+        Offset(y, point[5], shareY, screenY, height, screenHeight) }
+end
+
+-- Where a frame sits, as two numbers to type or nudge (above). get() -> its saved point; set(point) takes a new
+-- one (or a settings table and key). frame: the frame placed there, or a function giving it (for its size and
+-- scale). The numbers follow a drag while the page is open.
+function Controls.Position(kit, parent, text, frame, get, set)
+    get, set = Bind(get, set)
+    local function Placed() return type(frame) == "function" and frame() or frame end
+    local function Axis(index)
+        local function Get()
+            local placed = Placed()
+            if not placed then return 0 end
+            local value = select(index, Centre(placed, get()))
+            return math.floor(value + 0.5)
+        end
+        local function Set(value)
+            local placed = Placed()
+            if not placed then return end
+            local x, y
+            if index == 1 then x = value else y = value end
+            set(PointAt(placed, get(), x, y))
+        end
+        return Get, Set
+    end
+    local getX, setX = Axis(1)
+    local getY, setY = Axis(2)
+    -- Far past any screen: Mover keeps the frame on it.
+    local control = Controls.Pair(kit, parent, text, { "x", -100000, 100000, getX, setX },
+        { "y", -100000, 100000, getY, setY })
+    local waited = 0
+    control:SetScript("OnUpdate", function(_, elapsed)
+        waited = waited + elapsed
+        if waited < 0.2 then return end
+        waited = 0
+        control.first.ShowValue()
+        control.second.ShowValue()
+    end)
     return control
 end
 
@@ -841,11 +1016,65 @@ local function SidebarWindow(kit, window, width, pages, wopts)
     return window, contents
 end
 
+-- wopts.news: the addon's name, for a "What's new" page after its own with the patch notes FrogLib News holds
+-- for it (none when it holds none); wopts.newsLabel names its tab where "What's new" doesn't fit.
+local function WithNews(pages, addon, label)
+    local News = FrogLib.News
+    if not (addon and News and News.HasNotes and News.HasNotes(addon)) then return pages end
+    local all = {}
+    for i, page in ipairs(pages) do all[i] = page end
+    all[#all + 1] = { "news", label or "What's new", function(content)
+        content:SetHeight(News.Fill(content, addon, content:GetWidth()) + 8)
+    end, scroll = true }
+    return all
+end
+
+-- Escape closes a window by a key handler of its own, not UISpecialFrames: with our name on that list,
+-- Blizzard's pass closing windows read it and ran as ours for each window after it. Every other key goes on to
+-- the game. Keys are only taken out of combat, where the window can be told to pass them on first (that call is
+-- restricted in a fight); a window first shown in a fight takes them once it ends. Caught in a fight while not passing
+-- keys on (a fight starting in the frame after an Escape), it stops taking keys till then rather than swallow every
+-- one: EnableKeyboard is only blocked on protected frames.
+local function EscapeCloses(window)
+    local passing, set = false, false
+    local function TakeKeys()
+        if InCombatLockdown() then
+            if not passing and set then
+                window:EnableKeyboard(false)
+                set = false
+            end
+            window:RegisterEvent("PLAYER_REGEN_ENABLED")
+            return
+        end
+        window:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        if not passing then
+            window:SetPropagateKeyboardInput(true)
+            passing = true
+        end
+        if set then return end
+        set = true
+        window:EnableKeyboard(true)
+        window:SetScript("OnKeyDown", function(self, key)
+            if key ~= "ESCAPE" or InCombatLockdown() then return end
+            self:SetPropagateKeyboardInput(false) -- this Escape is ours: no game menu after it
+            passing = false
+            self:Hide()
+            C_Timer.After(0, TakeKeys)
+        end)
+    end
+    window:SetScript("OnEvent", function(self, event)
+        if event == "PLAYER_REGEN_ENABLED" then TakeKeys() end
+    end)
+    window:HookScript("OnShow", TakeKeys)
+    if window:IsShown() then TakeKeys() end
+end
+
 -- A movable settings window with a row of tabs: frame, contents. pages = { { key, label, build(content) } },
 -- each built the first time it shows; wopts: tabWidth (100), tabGap (4), fitTabs, scroll, onSelect(key),
--- search (false: none), sidebar.
+-- search (false: none), sidebar, news, newsLabel.
 function Controls.Window(kit, globalName, title, width, height, pages, wopts)
     wopts = wopts or {}
+    pages = WithNews(pages, wopts.news, wopts.newsLabel)
     local window = CreateFrame("Frame", globalName, UIParent, "BasicFrameTemplateWithInset")
     window:SetSize(width, height)
     window:SetPoint("CENTER")
@@ -857,7 +1086,7 @@ function Controls.Window(kit, globalName, title, width, height, pages, wopts)
     window:SetScript("OnDragStart", window.StartMoving)
     window:SetScript("OnDragStop", window.StopMovingOrSizing)
     Controls.Label(kit, window, title):SetPoint("TOP", 0, -5)
-    if globalName then tinsert(UISpecialFrames, globalName) end
+    EscapeCloses(window)
     -- wopts.sidebar: a searchable list down the left instead of tabs; { heading = "Bars" } among the
     -- pages heads the ones after it.
     if wopts.sidebar then return SidebarWindow(kit, window, width, pages, wopts) end
@@ -898,14 +1127,20 @@ function Controls.Window(kit, globalName, title, width, height, pages, wopts)
         if label and wopts.fitTabs then label:SetWordWrap(false) end
         tabs[key] = tab
         local frame, content
-        -- wopts.scroll: each page scrolls, built on its content.
-        if wopts.scroll then
+        -- wopts.scroll: each page scrolls, built on its content (the What's new page always does).
+        if wopts.scroll or page.scroll then
             frame = CreateFrame("ScrollFrame", nil, window, "UIPanelScrollFrameTemplate")
             frame:SetPoint("TOPLEFT", 16, -64 - down)
             frame:SetPoint("BOTTOMRIGHT", -34, 12)
             content = CreateFrame("Frame", nil, frame)
             content:SetSize(width - 60, 10)
             frame:SetScrollChild(content)
+            -- The What's new page in a window that doesn't scroll otherwise: its bar only when there's more to see.
+            local bar = not wopts.scroll and rawget(frame, "ScrollBar")
+            if bar then
+                frame:HookScript("OnScrollRangeChanged", function(_, _, range) bar:SetShown((range or 0) > 0.5) end)
+                bar:Hide()
+            end
         else
             frame = CreateFrame("Frame", nil, window)
             frame:SetPoint("TOPLEFT", 16, -62 - down)

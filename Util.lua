@@ -1,7 +1,7 @@
 -- FrogLib Util: small things every addon needs.
 
-local Util = FrogLib:Module("Util", 5) -- 2: Knows; 3: Say, Warn, printing waits out combat; 4: Pattern, GamepadUI;
--- 5: SpellIDTooltips
+local Util = FrogLib:Module("Util", 6) -- 2: Knows; 3: Say, Warn, printing waits out combat; 4: Pattern, GamepadUI;
+-- 5: SpellIDTooltips; 6: Say writes to the chat frame itself, not through print()
 if not Util then return end
 
 local BANK = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
@@ -98,11 +98,17 @@ function Util.Copy(value)
 end
 
 -- A line in chat. In combat it waits for combat to end, the lines in the order they came: a line printed in combat
--- taints the chat history (EllesmereUI found it on Forever).
+-- taints the chat history (EllesmereUI found it on Forever). Written straight to the chat frame: print()'s handler
+-- taints it (EllesmereUI 10).
+local function Write(text)
+    local chat = DEFAULT_CHAT_FRAME
+    if chat and chat.AddMessage then chat:AddMessage(tostring(text)) else print(text) end
+end
+
 local held, waiter -- the lines waiting, and the frame that waits for the end of combat
 function Util.Say(text)
     if not InCombatLockdown() then
-        print(text)
+        Write(text)
         return
     end
     held = held or {}
@@ -113,7 +119,7 @@ function Util.Say(text)
             self:UnregisterAllEvents()
             local lines = held or {}
             held = nil
-            for _, line in ipairs(lines) do print(line) end
+            for _, line in ipairs(lines) do Write(line) end
         end)
     end
     waiter:RegisterEvent("PLAYER_REGEN_ENABLED")

@@ -1,9 +1,10 @@
 -- FrogLib Threat: your lead on a unit, for threat text (FrogPlates, EnmityList), and the game's own threat %
 -- (FrogPlates, FrogFrames).
 
-local Threat = FrogLib:Module("Threat", 7) -- 2: Short, FormatGap, SetGapText; 3: secret checks first;
+local Threat = FrogLib:Module("Threat", 8) -- 2: Short, FormatGap, SetGapText; 3: secret checks first;
 -- 4: your group looked up once a frame, not for every plate; 5: your target's plate read through "target";
--- 6: other plates through focus or mouseover (asked for: wide); 7: SetPercentText
+-- 6: other plates through focus or mouseover (asked for: wide); 7: SetPercentText; 8: Capture and Lines (a fight's
+-- snapshot kept raw, worded only when the report is asked for)
 if not Threat then return end
 
 local issecret, Safe = FrogLib.issecret, FrogLib.Safe
@@ -171,8 +172,8 @@ function Threat.SetPercentText(lead, share, unit)
 end
 
 local function Describe(value)
+    if issecret(value) then return "hidden by the game" end -- first: comparing a secret to nil raises
     if value == nil then return "none" end
-    if issecret(value) then return "hidden by the game" end
     return tostring(value)
 end
 
@@ -185,23 +186,45 @@ local function Name(unit)
     return Safe(UnitName(unit)) or "?"
 end
 
--- Lines of text: what the game lets addons see of the threat on the unit, for a threat report.
-function Threat.Snapshot(unit)
+-- What the game lets addons see of the threat on the unit, as it reads (any of it may be secret), into `into` (a
+-- table kept for it, or nil for a new one): taken once a second in a fight, worded by Lines only if a report is asked
+-- for.
+function Threat.Capture(unit, into)
+    into = into or {}
     unit = Threat.Readable(unit)
     local _, status, percent, _, mine = UnitDetailedThreatSituation("player", unit)
-    local lines = {
-        string.format("on %s: your threat %s (%s%%, status %s, situation %s); in a group: %s; lead shown: %s",
-            Name(unit), Describe(mine), Describe(percent), Describe(status),
-            Describe(UnitThreatSituation("player", unit)), tostring(IsInGroup()), Describe(Threat.Gap(unit))),
-    }
-    local prefix = IsInRaid() and "raid" or "party"
-    for i = 1, IsInRaid() and GetNumGroupMembers() or 4 do
+    into.name, into.mine, into.percent, into.status = Name(unit), mine, percent, status
+    into.situation, into.grouped, into.gap = UnitThreatSituation("player", unit), IsInGroup(), Threat.Gap(unit)
+    local raid = IsInRaid()
+    local prefix, count = raid and "raid" or "party", 0
+    for i = 1, raid and GetNumGroupMembers() or 4 do
         local who = prefix .. i
         if UnitExists(who) then
             local _, _, theirPercent, _, theirs = UnitDetailedThreatSituation(who, unit)
-            lines[#lines + 1] = string.format("   %s (%s): threat %s (%s%%)", who, Name(who), Describe(theirs),
-                Describe(theirPercent))
+            count = count + 1
+            local row = into[count] or {}
+            into[count] = row
+            row.who, row.name, row.threat, row.percent = who, Name(who), theirs, theirPercent
         end
     end
+    for i = #into, count + 1, -1 do into[i] = nil end
+    return into
+end
+
+-- A capture's lines of text, for a threat report.
+function Threat.Lines(seen)
+    local lines = {
+        string.format("on %s: your threat %s (%s%%, status %s, situation %s); in a group: %s; lead shown: %s",
+            seen.name, Describe(seen.mine), Describe(seen.percent), Describe(seen.status), Describe(seen.situation),
+            tostring(seen.grouped), Describe(seen.gap)),
+    }
+    for _, row in ipairs(seen) do
+        lines[#lines + 1] = string.format("   %s (%s): threat %s (%s%%)", row.who, row.name, Describe(row.threat),
+            Describe(row.percent))
+    end
     return lines
+end
+
+function Threat.Snapshot(unit)
+    return Threat.Lines(Threat.Capture(unit))
 end

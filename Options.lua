@@ -3,7 +3,8 @@
 -- window, and its slash commands. The section is the global FrogwizardOptions, as before FrogLib,
 -- so addons with the old per-addon Options.lua still join it.
 
-local Options = FrogLib:Module("Options", 2) -- 2: gamepad-safe
+local Options = FrogLib:Module("Options", 4) -- 2: gamepad-safe; 3: what's new (FrogLib News); 4: the game's
+-- options closed without its commit, the addon's window a frame later
 if not Options then return end
 
 local SECTION = "Frog Wizard"
@@ -28,17 +29,23 @@ local function Gamepad()
 end
 
 -- Closes the game's options window so the addon's own isn't hidden behind it. Not in gamepad mode:
--- the gamepad navigation runs its own code on closing, and from ours it'd be left tainted.
+-- the gamepad navigation runs its own code on closing, and from ours it'd be left tainted. HideUIPanel, not
+-- SettingsPanel:Close() (EllesmereUI's way): Close commits every setting from inside our call (each addon page's
+-- OnCommit, the graphics confirm's CVar writes). Hiding it still runs its OnHide from our call, which saves key
+-- bindings and drops any change not yet applied; less than Close does, and never in a fight.
 local function CloseOptions()
-    if Gamepad() then return end
+    if Gamepad() or InCombatLockdown() then return end
     if not (SettingsPanel and SettingsPanel:IsShown()) then return end
-    if SettingsPanel.Close then
-        pcall(SettingsPanel.Close, SettingsPanel, true)
-    else
-        pcall(HideUIPanel, SettingsPanel)
-    end
+    pcall(HideUIPanel, SettingsPanel)
 end
 Options.CloseOptions = CloseOptions
+
+-- A button's click: the game's options closed, then the addon's window a frame later, out of the game's own
+-- closing code.
+local function OpenFromOptions(open)
+    CloseOptions()
+    C_Timer.After(0, open)
+end
 
 local function Build(addon, opts)
     local title = Meta(addon, "Title") or addon
@@ -61,8 +68,7 @@ local function Build(addon, opts)
     -- Only while its page is the one shown: a gamepad cursor can be left on the page before's.
     button:SetScript("OnClick", function()
         if not panel:IsVisible() then return end
-        CloseOptions()
-        opts.open()
+        OpenFromOptions(opts.open)
     end)
 
     local last = button
@@ -79,6 +85,25 @@ local function Build(addon, opts)
     local hint = Text(panel, "GameFontDisableSmall",
         "Also in the AddOn compartment, the button beside your minimap.", 560)
     hint:SetPoint("TOPLEFT", last, "BOTTOMLEFT", 0, -20)
+
+    -- This version's patch notes, scrolling in the rest of the page.
+    local News = FrogLib.News
+    if News and News.HasNotes and News.HasNotes(addon) then
+        local label = Text(panel, "GameFontNormal", "What's new")
+        label:SetPoint("TOPLEFT", hint, "BOTTOMLEFT", 0, -24)
+        local scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
+        scroll:SetPoint("TOPLEFT", label, "BOTTOMLEFT", 0, -8)
+        scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -36, 16)
+        local body = CreateFrame("Frame", nil, scroll)
+        body:SetSize(540, 10)
+        scroll:SetScrollChild(body)
+        body:SetHeight(News.Fill(body, addon, 540, 1) + 4)
+        local bar = rawget(scroll, "ScrollBar")
+        if bar then
+            scroll:HookScript("OnScrollRangeChanged", function(_, _, range) bar:SetShown((range or 0) > 0.5) end)
+            bar:Hide()
+        end
+    end
     return panel, title
 end
 
@@ -108,8 +133,7 @@ local function Layout(section)
         row.label:SetText(entry.title)
         row.button:SetScript("OnClick", function()
             if not row:IsVisible() then return end
-            CloseOptions()
-            entry.open()
+            OpenFromOptions(entry.open)
         end)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", last, "BOTTOMLEFT", 0, i == 1 and -16 or -2)

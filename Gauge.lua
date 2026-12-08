@@ -4,8 +4,9 @@
 -- party list's: a flat bar with square ends in a one-pixel light border over a dark track. Gauges keep their methods
 -- in this part's tables, so a newer copy's apply.
 
-local Gauge = FrogLib:Module("Gauge", 4) -- 2: incoming heals; 3: an unchanged colour isn't painted again;
--- 4: "pale" style, lost health draining (EnableLag)
+local Gauge = FrogLib:Module("Gauge", 5) -- 2: incoming heals; 3: an unchanged colour isn't painted again;
+-- 4: "pale" style, lost health draining (EnableLag); 5: an unchanged shield colour isn't painted again, caps
+-- given their alpha, gradient colours made once
 if not Gauge then return end
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
@@ -17,6 +18,10 @@ local IMMEDIATE = Enum.StatusBarInterpolation and Enum.StatusBarInterpolation.Im
 local GOLD_TOP = { 0.92, 0.80, 0.50 }
 local GOLD_BOTTOM = { 0.66, 0.51, 0.27 }
 local PALE_EDGE = { 0.80, 0.85, 0.90, 0.95 } -- the party list's thin light border
+-- The gradients' colours, made once rather than on every layout (a target change lays plates out).
+local RIM_BOTTOM = CreateColor(GOLD_BOTTOM[1], GOLD_BOTTOM[2], GOLD_BOTTOM[3], 1)
+local RIM_TOP = CreateColor(GOLD_TOP[1], GOLD_TOP[2], GOLD_TOP[3], 1)
+local PALE_RIM = CreateColor(PALE_EDGE[1], PALE_EDGE[2], PALE_EDGE[3], PALE_EDGE[4])
 local PALE_TRACK = { 0.03, 0.05, 0.09, 0.75 }
 local RIM = 2 -- gold rim thickness in the framed style
 -- Parts by key, so the loops over them make no new tables.
@@ -184,8 +189,7 @@ function Methods:Layout()
     self.rim:SetPoint("TOPLEFT", 0, outer)
     self.rim:SetPoint("BOTTOMRIGHT", 0, -outer)
     -- The rim's ends are exactly as tall as its straight part, so the same gradient lines up.
-    local bottom = CreateColor(GOLD_BOTTOM[1], GOLD_BOTTOM[2], GOLD_BOTTOM[3], 1)
-    local top = CreateColor(GOLD_TOP[1], GOLD_TOP[2], GOLD_TOP[3], 1)
+    local bottom, top = RIM_BOTTOM, RIM_TOP
     self.rim:SetGradient("VERTICAL", bottom, top)
     PlaceCap(self.rimL, self.bar, "LEFT", "left", height + outer * 2)
     PlaceCap(self.rimR, self.bar, "RIGHT", "right", height + outer * 2)
@@ -229,8 +233,7 @@ function Methods:LayoutPale()
     self.rim:ClearAllPoints()
     self.rim:SetPoint("TOPLEFT", self.bar, "TOPLEFT", -pixel, pixel)
     self.rim:SetPoint("BOTTOMRIGHT", self.bar, "BOTTOMRIGHT", pixel, -pixel)
-    local edge = CreateColor(PALE_EDGE[1], PALE_EDGE[2], PALE_EDGE[3], PALE_EDGE[4])
-    self.rim:SetGradient("VERTICAL", edge, edge)
+    self.rim:SetGradient("VERTICAL", PALE_RIM, PALE_RIM)
     self.rim:Show()
 end
 
@@ -277,8 +280,9 @@ function Methods:SetColor(r, g, b)
         coreR, coreG, coreB = r + (1 - r) * 0.35, g + (1 - g) * 0.35, b + (1 - b) * 0.35
     end
     self.bar:SetStatusBarColor(coreR, coreG, coreB)
-    self.startCap:SetVertexColor(coreR, coreG, coreB)
-    self.endCap:SetVertexColor(coreR, coreG, coreB)
+    -- Alpha given too: with three arguments EllesmereUI measured the vertex alpha coming out wrong.
+    self.startCap:SetVertexColor(coreR, coreG, coreB, 1)
+    self.endCap:SetVertexColor(coreR, coreG, coreB, 1)
     -- Two colour objects per gauge, made once (SetGradient only reads them).
     local near, far = self.glowNear, self.glowFar
     if not near then
@@ -410,6 +414,9 @@ end
 function Absorb:SetAbsorbColor(r, g, b)
     local shields = self.absorb
     if not shields then return end
+    -- Asked on every health update by some addons: the same colour again is left as it is.
+    if shields.r == r and shields.g == g and shields.b == b then return end
+    shields.r, shields.g, shields.b = r, g, b
     for _, key in ipairs(SHIELDS) do
         local shield = shields[key]
         shield:SetStatusBarColor(r, g, b, shield.hasStripes and 0.25 or 0.55)

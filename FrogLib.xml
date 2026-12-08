@@ -1,6 +1,7 @@
 <Ui xmlns="http://www.blizzard.com/wow/ui/">
 	<Script file="FrogLib.lua"/>
 	<Script file="Util.lua"/>
+	<Script file="News.lua"/>
 	<Script file="Options.lua"/>
 	<Script file="Media.lua"/>
 	<Script file="Borders.lua"/>
@@ -32,5 +33,6 @@
 	<Script file="MinimapView.lua"/>
 	<Script file="Lines.lua"/>
 	<Script file="MapPins.lua"/>
+	<Script file="Arrow.lua"/>
 	<Script file="UI.lua"/>
 </Ui>

@@ -3,8 +3,9 @@
 -- secret (the spell's name and icon, its times, whether it can be interrupted), so nothing here
 -- tests it: a secret name still counts, the bar fills on the game's own timer, values go into widgets.
 
-local Cast = FrogLib:Module("Cast", 5) -- 2: NewLine; 3: a blank time isn't written every frame; 4: a running one
--- twenty times a second; 5: interrupted channels held, holds end with the unit, secret "can't interrupt" greys
+local Cast = FrogLib:Module("Cast", 6) -- 2: NewLine; 3: a blank time isn't written every frame; 4: a running one
+-- twenty times a second; 5: interrupted channels held, holds end with the unit, secret "can't interrupt" greys;
+-- 6: a line's script runs only while it writes a time or plays the sample
 if not Cast then return end
 
 local issecret = FrogLib.issecret
@@ -194,6 +195,14 @@ function Cast.NewLine(line)
         blank = true
         line.time:SetText("")
     end
+    -- The bar's script, on only while there's a time to write or the looping sample to fill (see below).
+    local OnUpdate
+    local ticking = false
+    local function Tick(on)
+        if on == ticking then return end
+        ticking = on
+        line.bar:SetScript("OnUpdate", on and OnUpdate or nil)
+    end
     local driver = Cast.NewDriver({
         show = function(info)
             blank, wait = false, 0
@@ -201,6 +210,7 @@ function Cast.NewLine(line)
             line.label:SetText(info.text)
             if line.icon then Cast.SetIcon(line.icon, info.texture) end -- the icon can be secret too
             Paint(Lock(info.notInterruptible) and LOCKED or COLOR)
+            if line.showTime() then Tick(true) else Tick(false) Blank() end
             holder:Show()
         end,
         hold = function(event)
@@ -210,6 +220,7 @@ function Cast.NewLine(line)
             Paint(BROKEN)
             line.label:SetText(event == "UNIT_SPELLCAST_FAILED" and FAILED or INTERRUPTED)
             Blank()
+            Tick(false)
         end,
         sample = function()
             blank = false
@@ -220,14 +231,18 @@ function Cast.NewLine(line)
             line.label:SetText(sample.label)
             if line.icon and sample.icon then line.icon:SetTexture(sample.icon) end
             if not sample.loop then line.time:SetText(line.showTime() and sample.time or "") end
+            Tick(sample.loop and true or false)
             holder:Show()
         end,
-        hide = function() holder:Hide() end,
+        hide = function()
+            Tick(false)
+            holder:Hide()
+        end,
         refresh = line.refresh,
     })
     -- The time left can be secret, so it only goes straight into SetFormattedText; its tenths change ten times a
     -- second, so it's written twenty times a second rather than every frame.
-    line.bar:SetScript("OnUpdate", function(bar, elapsed)
+    OnUpdate = function(bar, elapsed)
         if driver.sample then
             if sample.loop then
                 local left = sample.loop - GetTime() % sample.loop
@@ -249,6 +264,6 @@ function Cast.NewLine(line)
         if not blank and wait > 0 then return end
         blank, wait = false, Cast.EVERY
         Cast.ShowTime(bar, line.time)
-    end)
+    end
     return driver
 end

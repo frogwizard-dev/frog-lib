@@ -1,14 +1,16 @@
 -- FrogLib Plates: the machinery for restyling enemy nameplates (FrogPlates, XIVPlates), and your
 -- group's or every other friendly one's (as a name alone) if a skin asks. An addon registers a skin (its look); the engine takes plates over and tells
 -- it when to build, lay out and fill each in. Blizzard's plate works on underneath, see-through (clicks
--- hit-test its health bar), its cast bar and auras showing through round the skin's bar, as its code
--- copes with secret values.
+-- hit-test its health bar, or the skin's own click area), its cast bar and auras showing through round the skin's
+-- bar, as its code copes with secret values.
 
-local Plates = FrogLib:Module("Plates", 8) -- 2: crisp cast bar spell names; each plate hears only its own
+local Plates = FrogLib:Module("Plates", 9) -- 2: crisp cast bar spell names; each plate hears only its own
 -- events; your group's plates (skin.party); Blizzard's auras put back when a plate is handed back; 3: see CHANGELOG
 -- (enemy or not decided again, your quests only, no threat colours alone, less work per plate); 4: the threat
 -- report's lines wait for the end of combat; 5: friendly name plates (skin.names, plate.nameOnly); 6: their health
--- too if the skin asks (skin.nameBars); 7: aura game settings written only at logout (taint); 8: NoteThreat
+-- too if the skin asks (skin.nameBars); 7: aura game settings written only at logout (taint); 8: NoteThreat;
+-- 9: the click area round the skin's look (skin.clickArea), the threat gap on a 0.3 s animation (skin.gapText: an
+-- update of its own), the report's snapshot kept raw, no aura game settings written in combat
 if not Plates then return end
 
 local issecret, Safe = FrogLib.issecret, FrogLib.Safe
@@ -371,8 +373,10 @@ local function AuraWrites(opts)
     return writes
 end
 
+-- Not in combat (a /reload in a fight logs out too): the game protects nameplate settings there, and a pcall doesn't
+-- stop the blocked-action error. They're noted again next session.
 local function WriteAuraSettings()
-    if not state.auraOpts then return end
+    if not state.auraOpts or InCombatLockdown() then return end
     for _, write in ipairs(AuraWrites(state.auraOpts)) do
         if write[3] then
             pcall(C_CVar.SetCVarBitfield, write[1], write[2], true)
@@ -484,7 +488,7 @@ local function NoteThreat(unit)
     local now = GetTime()
     if now - (state.lastSeenAt or 0) < 1 then return end
     state.lastSeenAt = now
-    state.lastSeen = FrogLib.Threat.Snapshot(unit)
+    state.lastCapture = FrogLib.Threat.Capture(unit, state.lastCapture)
 end
 
 Plates.NoteThreat = NoteThreat
@@ -513,7 +517,8 @@ end
 -- Live while you're fighting your target, otherwise the last fight's snapshot.
 function Plates.ThreatReport(say)
     local live = UnitExists("target") and Safe(UnitAffectingCombat("player"))
-    local lines = live and FrogLib.Threat.Snapshot("target") or state.lastSeen
+    local lines = (live and FrogLib.Threat.Snapshot("target"))
+        or (state.lastCapture and FrogLib.Threat.Lines(state.lastCapture))
     if not lines then
         say("nothing seen yet: fight something with it targeted, then try again.")
         return
@@ -573,6 +578,32 @@ local function SeeThrough(unitFrame, on, friend, named)
     end
 end
 
+-- Blizzard's own click area put back (round its health bar, or none on a name-only plate), where ours was set: worked
+-- out by the unit frame the plate's base holds now (Blizzard pools them across plates), never the one it last had.
+local function BlizzardClickArea(plate)
+    if not (plate and plate.clickArea) then return end
+    local base = plate.base
+    local unitFrame = base.UnitFrame
+    if not (unitFrame and unitFrame:GetParent() == base and unitFrame.UpdateHitTestArea and NamePlateSetupOptions) then
+        return
+    end
+    if not (base.CanChangeHitTestPoints and base:CanChangeHitTestPoints()) then return end
+    plate.clickArea = nil
+    pcall(unitFrame.UpdateHitTestArea, unitFrame, NamePlateSetupOptions)
+end
+
+-- The click area round the skin's look (optional skin.clickArea(plate): a region of the skin's, or nil for Blizzard's
+-- round its own see-through bar), set right after Blizzard sets its own (Hook: its UpdateHitTestArea, which every
+-- one of its changes goes through) and as a unit arrives: the only moments the game lets addon code change it in
+-- combat (CanChangeHitTestPoints).
+local function ClickArea(plate)
+    local skin, base = state.skin, plate.base
+    local region = skin and skin.clickArea and skin.clickArea(plate)
+    if not region then return BlizzardClickArea(plate) end
+    if not (base.SetAllHitTestPoints and base.CanChangeHitTestPoints and base:CanChangeHitTestPoints()) then return end
+    if pcall(base.SetAllHitTestPoints, base, region) then plate.clickArea = true end
+end
+
 -- Once per unit frame: kept see-through while it's ours, and laid out again after Blizzard
 -- re-lays it out (a new unit, or a nameplate setting changed).
 local function Hook(unitFrame)
@@ -594,6 +625,14 @@ local function Hook(unitFrame)
     for _, method in ipairs({ "ApplyFrameOptions", "UpdateAnchors" }) do
         if type(unitFrame[method]) == "function" then hooksecurefunc(unitFrame, method, Relayout) end
     end
+    -- Blizzard's click area set (a new unit, show-only-name or widgets-only switching, a setting): ours put back over
+    -- it in the same moment, while the game allows it.
+    if type(unitFrame.UpdateHitTestArea) == "function" then
+        hooksecurefunc(unitFrame, "UpdateHitTestArea", function(self)
+            local plate = state.own[self] and state.frames[self:GetParent()]
+            if plate and plate.unit and plate.uf == self and state.skin then ClickArea(plate) end
+        end)
+    end
     HookCast(unitFrame)
 end
 
@@ -601,6 +640,7 @@ local function Release(unitFrame)
     if unitFrame and state.own[unitFrame] then
         state.own[unitFrame] = nil
         SeeThrough(unitFrame, false)
+        BlizzardClickArea(state.frames[unitFrame:GetParent()])
     end
 end
 
@@ -729,13 +769,12 @@ local function AnyEnemy()
     return false
 end
 
--- The driver (Register) runs while enemy plates are up and you're fighting: the threat gap drifts with every hit,
--- with no event per plate. Out of a fight nothing runs every frame. A skin with a tick (an older one) keeps it on
--- while enemy plates are up.
+-- The driver (Register) shows while enemy plates are up and you're fighting, and its animation looks at the threat
+-- gap three times a second: it drifts with every hit, with no event per plate. Out of a fight nothing runs.
 local function Drive()
     local driver, skin = state.driver, state.skin
     if not driver then return end
-    driver:SetShown(((skin and skin.tick ~= nil) or state.fighting) and AnyEnemy() or false)
+    driver:SetShown(skin and state.fighting and AnyEnemy() or false)
 end
 
 -- Every plate's target look (skin.target()), noting which plate was your target's (state.targetBase): when that one
@@ -792,6 +831,7 @@ function Add(unit, refreshing)
         Drive()
     end
     skin.layout(plate)
+    ClickArea(plate)
     skin.update(plate, "all")
     plate:Show()
     plate:SetShown(friend or Safe(UnitIsDead(unit)) ~= true)
@@ -1009,22 +1049,18 @@ function Plates.Register(skin)
         pcall(driver.RegisterUnitEvent, driver, "UNIT_QUEST_LOG_CHANGED", "player")
         driver:SetScript("OnEvent", OnEvent)
         state.fighting = InCombatLockdown() or Safe(UnitAffectingCombat("player")) == true
-        -- The threat gap drifts with every hit, without its own event for each plate. Optional
-        -- skin.tick(plate): every frame, per enemy plate. Shown only while it's wanted (Drive).
-        local sinceThreat = 0
-        driver:SetScript("OnUpdate", function(_, elapsed)
+        -- The threat gap drifts with every hit, without its own event for each plate: every enemy plate looked at
+        -- again three times a second while you fight (shown by Drive), by a looping animation rather than a script
+        -- every frame. A skin with skin.gapText gets "gap" (the gap's text alone), any other "threat".
+        local ticker = driver:CreateAnimationGroup()
+        ticker:SetLooping("REPEAT")
+        ticker:CreateAnimation():SetDuration(0.3)
+        ticker:SetScript("OnLoop", function()
             local current = state.skin
-            if not current then return end
-            if current.tick then
-                for _, plate in pairs(state.byUnit) do
-                    if not plate.friend then current.tick(plate) end
-                end
-            end
-            sinceThreat = sinceThreat + elapsed
-            if sinceThreat < 0.3 then return end
-            sinceThreat = 0
-            UpdateAll("threat")
+            if current then UpdateAll(current.gapText and "gap" or "threat") end
         end)
+        driver:SetScript("OnShow", function() ticker:Play() end)
+        driver:SetScript("OnHide", function() ticker:Stop() end)
         driver:Hide()
         state.driver, state.tokenFrames = driver, {}
     end

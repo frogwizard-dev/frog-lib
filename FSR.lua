@@ -4,8 +4,9 @@
 -- secret spell falls back to a drop in your mana a moment before or after the cast, when your mana can
 -- be read. And the strip they show it with, under a mana bar.
 
-local FSR = FrogLib:Module("FSR", 4) -- 2: NewStrip; 3: Listen reads each mana change once, and only mana's;
--- 4: mana listened to only after a secret cast, nothing for classes without mana
+local FSR = FrogLib:Module("FSR", 5) -- 2: NewStrip; 3: Listen reads each mana change once, and only mana's;
+-- 4: mana listened to only after a secret cast, nothing for classes without mana; 5: a secret mana cost counts
+-- as a cost, a cost of unknown kind falls back to the mana drop
 if not FSR then return end
 
 local issecret = FrogLib.issecret
@@ -14,26 +15,39 @@ local WINDOW = 0.5 -- how close a mana drop and a secret cast must be to count a
 
 FSR.RULE = 5
 
--- Every part of a cost can be secret; a cost that can't be read doesn't count.
+-- Every part of a cost can be secret. A mana cost whose amount can't be read counts (only a plain 0 is free, as
+-- EllesmereUI found); a part whose kind can't be read leaves the answer unknown (nil).
 local function Costs(costs)
+    local unknown = false
     for _, part in ipairs(costs) do
-        if type(part) == "table" and not issecret(part.type) and part.type == MANA then
-            local cost, percent = part.cost, part.costPercent
-            if not issecret(cost) and type(cost) == "number" and cost > 0 then return true end
-            if not issecret(percent) and type(percent) == "number" and percent > 0 then return true end
+        if type(part) == "table" then
+            local kind = part.type
+            if issecret(kind) then
+                unknown = true
+            elseif kind == MANA then
+                local cost, percent = part.cost, part.costPercent
+                if issecret(cost) or issecret(percent) then return true end
+                if type(cost) == "number" and cost > 0 then return true end
+                if type(percent) == "number" and percent > 0 then return true end
+            end
         end
     end
+    if unknown then return nil end
     return false
 end
 
--- Whether the spell costs mana (false when it can't be told).
+-- Whether the spell costs mana: true, false, or nil when it can't be told (a secret spell, or a cost that can't
+-- be read).
 function FSR.CostsMana(spellID)
-    if issecret(spellID) or spellID == nil then return false end
+    if issecret(spellID) or spellID == nil then return nil end
     if not (C_Spell and C_Spell.GetSpellPowerCost) then return false end
     local ok, costs = pcall(C_Spell.GetSpellPowerCost, spellID)
-    if not ok or type(costs) ~= "table" then return false end
+    if not ok or issecret(costs) then return nil end
+    -- No table: the spell has no resource cost at all (Attack, a wand, a mount), so it's free.
+    if type(costs) ~= "table" then return false end
     local read, costsMana = pcall(Costs, costs)
-    return read and costsMana or false
+    if not read then return nil end
+    return costsMana
 end
 
 ------------------------------------------------------------------------------
@@ -70,8 +84,9 @@ end
 
 -- A UNIT_SPELLCAST_SUCCEEDED of yours (the ID may be secret).
 function Watcher:OnCast(spellID)
-    if issecret(spellID) then
-        -- Can't be looked up: a drop in your mana a moment ago, or in a moment, stands in.
+    local costsMana = FSR.CostsMana(spellID)
+    if costsMana == nil then
+        -- Can't be told (a secret spell or cost): a drop in your mana a moment ago, or in a moment, stands in.
         self:WatchMana()
         local now = GetTime()
         if self.dropAt and now - self.dropAt < WINDOW then
@@ -79,7 +94,7 @@ function Watcher:OnCast(spellID)
         else
             self.castAt = now
         end
-    elseif FSR.CostsMana(spellID) then
+    elseif costsMana then
         self:Start()
     end
 end

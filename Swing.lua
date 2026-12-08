@@ -3,8 +3,9 @@
 -- next swing. Values the game may keep secret (the swing's type and duration, attack speeds, range)
 -- are never compared: a secret type is skipped, a secret duration falls back on the weapon's speed.
 
-local Swing = FrogLib:Module("Swing", 3) -- 2: Listen; ADDON_LOADED only till Blizzard_SwingTimer loads;
--- 3: a secret attack speed keeps the last answer; the range check is turned on
+local Swing = FrogLib:Module("Swing", 4) -- 2: Listen; ADDON_LOADED only till Blizzard_SwingTimer loads;
+-- 3: a secret attack speed keeps the last answer; the range check is turned on; 4: Blizzard's bars hooked only once
+-- someone fades them; NewTracker's opts.listen
 if not Swing then return end
 
 local issecret, Safe = FrogLib.issecret, FrogLib.Safe
@@ -94,7 +95,8 @@ function Swing.FadeBlizzard(owner, hide)
     local faded = next(Swing.blizzardOwners) ~= nil
     for _, name in ipairs(BLIZZARD) do
         local frame = _G[name]
-        if frame then
+        -- Left alone (no hook either) until someone wants them faded.
+        if frame and (faded or Swing.blizzardFaded[frame]) then
             if not Swing.blizzardHooked[frame] then
                 Swing.blizzardHooked[frame] = true
                 hooksecurefunc(frame, "SetAlpha", function(hooked) Swing.OnBlizzardAlpha(hooked) end)
@@ -134,11 +136,13 @@ end
 
 -- Listens to the game and keeps each hand's timer. opts.accept() -> whether swings count now (not
 -- while samples show); called back: onStart(hand), onShown(), onRange(), onLayout(event), onBlizzard().
+-- opts.listen = false: it starts listening only to the swings (Listen(false)), for timers turned off.
 function Swing.NewTracker(opts)
-    local tracker = setmetatable({ opts = opts or {}, swings = {} }, Swing.TrackerMeta)
+    opts = opts or {}
+    local tracker = setmetatable({ opts = opts, swings = {} }, Swing.TrackerMeta)
     tracker.frame = CreateFrame("Frame")
     tracker.frame:SetScript("OnEvent", function(_, event, ...) tracker:OnEvent(event, ...) end)
-    tracker:Listen(true)
+    tracker:Listen(opts.listen ~= false)
     return tracker
 end
 

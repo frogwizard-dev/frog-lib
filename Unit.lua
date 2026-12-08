@@ -2,9 +2,9 @@
 -- (FrogLib.Text) for it. Anything here may come back secret: it's only handed on (to a widget, or
 -- SetFormattedText through the templates), never tested.
 
-local Unit = FrogLib:Module("Unit", 7) -- 2: IsPlayer; secret checks first; 3: the pet's happiness and care; 4: opts.values;
+local Unit = FrogLib:Module("Unit", 8) -- 2: IsPlayer; secret checks first; 3: the pet's happiness and care; 4: opts.values;
 -- 5: InRange, Status; 6: Level as the game's target frame (effective level, skull on corpses, colour only if attackable);
--- 7: DifficultyColor
+-- 7: DifficultyColor; 8: UsesHealth
 if not Unit then return end
 
 local issecret, Safe = FrogLib.issecret, FrogLib.Safe
@@ -257,6 +257,7 @@ Unit.WORDS = {
     power = "number", powermax = "number", powerpercent = "percent",
 }
 local POWER_WORDS = { power = true, powermax = true, powerpercent = true, powertype = true }
+local HEALTH_WORDS = { value = true, max = true, percent = true, level = true } -- (level: a skull once dead)
 local AS_POWER = { value = "power", max = "powermax", percent = "powerpercent" }
 
 -- Each word's value for a unit: looked up only when a template uses it, so a missing function only
@@ -274,15 +275,21 @@ local GET = {
     powertype = function(unit, opts) return Unit.PowerTypeName(unit, opts.kind) end,
 }
 
--- Whether a template shows any of the power words.
-function Unit.UsesPower(template)
+local function Uses(template, words)
     if type(template) ~= "string" then return false end
     local uses = Text.Compile(template, Unit.WORDS).uses
-    for word in pairs(POWER_WORDS) do
+    for word in pairs(words) do
         if uses[word] then return true end
     end
     return false
 end
+
+-- Whether a template shows any of the power words.
+function Unit.UsesPower(template) return Uses(template, POWER_WORDS) end
+
+-- Whether a health event changes a template's text: it shows value, max or percent, or the level (coloured, it turns to
+-- a skull on a corpse).
+function Unit.UsesHealth(template) return Uses(template, HEALTH_WORDS) end
 
 local values = {}
 

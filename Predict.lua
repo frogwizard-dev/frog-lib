@@ -3,7 +3,8 @@
 -- damage shields, each a bar of its own, one after the other from the end of the health bar's fill.
 -- Predictions keep their methods in this part's tables, so a newer copy's apply to them.
 
-local Predict = FrogLib:Module("Predict", 2) -- 2: nothing made or written again on an update
+local Predict = FrogLib:Module("Predict", 3) -- 2: nothing made or written again on an update; 3: SetColor keeps
+-- its colour in place and skips an unchanged one
 if not Predict then return end
 
 local issecret = FrogLib.issecret
@@ -82,11 +83,19 @@ function Prediction:End()
     return self[self.parts[#self.parts]]:GetStatusBarTexture()
 end
 
+-- Called with every health event by some addons: an unchanged colour isn't painted again, and none is made.
 function Prediction:SetColor(key, r, g, b, a)
     local part = self[key]
     if not part then return end
-    part.color = { r, g, b, a or 1 }
-    part:SetStatusBarColor(r, g, b, a or 1)
+    a = a or 1
+    local color = part.color
+    if color then
+        if color[1] == r and color[2] == g and color[3] == b and color[4] == a then return end
+        color[1], color[2], color[3], color[4] = r, g, b, a
+    else
+        part.color = { r, g, b, a }
+    end
+    part:SetStatusBarColor(r, g, b, a)
 end
 
 -- Each bar's fill texture can be a new one afterwards, so they're anchored again.
