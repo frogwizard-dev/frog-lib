@@ -1,12 +1,14 @@
 -- FrogLib Arrow: an arrow to follow (Media\Arrow.tga, 64x64): it turns to point at a place, green when it's ahead,
 -- through yellow to red when it's behind you, with a line of text under it (how far) and a smaller one (what's there).
--- Drag it to move it. Positions and facing the game keeps secret (instances) hide it. Nothing is made until an addon
--- calls Arrow.New, and it only ticks (about 30 times a second) while it shows. First FrogRoute's; LevelRoute's too.
+-- Drag it to move it (locked, with clickThrough, the mouse goes through it). Positions and facing the game keeps
+-- secret (instances) hide it. Nothing is made until an addon calls Arrow.New, and it only ticks (about 30 times a
+-- second) while it shows, doing nothing while you stand still. First FrogRoute's; LevelRoute's too.
 --
 --   local arrow = FrogLib.Arrow.New("MyArrow", {
 --       point = function() return saved end,     -- { x, y }: its centre in UIParent pixels, or nil (above the centre)
 --       save = function(point) saved = point end, -- where it was dragged to
 --       locked = function() return false end,   -- true while it can't be dragged
+--       clickThrough = true,                    -- locked, it takes no mouse at all (default: it still does)
 --   })
 --   arrow:SetTarget(north, west, instance, label) -- a place in UnitPosition's order; nil hides the arrow
 --   arrow:SetText(function(yards) return text end) -- the line under it (default "123 yd")
@@ -70,7 +72,7 @@ end
 function Methods:SetTarget(north, west, instance, label)
     if north ~= self.north or west ~= self.west or instance ~= self.instance then
         self.north, self.west, self.instance = north, west, instance
-        self.lastAngle = nil
+        self.lastAngle, self.stale = nil, true
     end
     if self.labelText ~= label then
         self.labelText = label
@@ -91,10 +93,14 @@ end
 function Methods:SetText(Format) self.Format = Format end
 
 -- Shown instead of the arrow when the place is on another map.
-function Methods:Elsewhere(text) self.elsewhere = text end
+function Methods:Elsewhere(text)
+    self.elsewhere = text
+    self.stale = true
+end
 
 function Methods:Place()
     local frame = self.frame
+    if self.opts.clickThrough then frame:EnableMouse(not (self.opts.locked and self.opts.locked())) end
     frame:ClearAllPoints()
     local point = self.opts.point and self.opts.point()
     if point then
@@ -110,7 +116,17 @@ local function Update(arrow)
     if not arrow.north then return end
     local north, west, instance = Player()
     local facing = Facing()
-    if north and facing and instance == arrow.instance then
+    -- Where you were and which way you faced last time: the same, and nothing to do.
+    local seen = arrow.seen
+    if not arrow.stale and seen[1] == north and seen[2] == west and seen[3] == instance and seen[4] == facing then
+        return
+    end
+    arrow.stale = false
+    seen[1], seen[2], seen[3], seen[4] = north, west, instance, facing
+    if not north or not facing then -- the game won't say: no arrow, and no guess at where it is either
+        ShowTexture(arrow, false)
+        SetDistance(arrow, "")
+    elseif instance == arrow.instance then
         local ahead, across = arrow.north - north, arrow.west - west
         local angle = Angle(ahead, across, facing)
         ShowTexture(arrow, true)
@@ -137,7 +153,8 @@ function Arrow.New(name, opts)
     frame:SetClampedToScreen(true)
     frame:EnableMouse(true)
     frame:RegisterForDrag("LeftButton")
-    local arrow = setmetatable({ frame = frame, opts = opts, textureShown = false, boxShown = false },
+    local arrow = setmetatable({ frame = frame, opts = opts, textureShown = false, boxShown = false, seen = {},
+        stale = true },
         { __index = Methods })
     frame:SetScript("OnDragStart", function()
         if not (opts.locked and opts.locked()) then frame:StartMoving() end
@@ -166,6 +183,8 @@ function Arrow.New(name, opts)
     arrow.label:SetWordWrap(false)
     arrow.label:SetTextColor(0.75, 0.75, 0.78)
     arrow.box:SetAlpha(0)
+    -- The words drag it too: with the arrow hidden ("on another continent") they're all there is to grab.
+    frame:SetHitRectInsets(-82, -82, 0, -34)
     -- About 30 times a second while it shows, on a ticker, so nothing runs on the frames between.
     local ticker
     local function Tick() Update(arrow) end
