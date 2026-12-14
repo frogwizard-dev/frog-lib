@@ -16,8 +16,8 @@
 --   arrow.frame:Show()
 
 local ADDON = ...
-local Arrow = FrogLib:Module("Arrow", 2) -- 1 was the old shared arrow (gone in 1.11.0): an old copy still loaded
--- can't win
+local Arrow = FrogLib:Module("Arrow", 3) -- 1 was the old shared arrow (gone in 1.11.0): an old copy still loaded
+-- can't win; 3: idle while you stand still, clickThrough, the words drag it too
 if not Arrow then return end
 
 -- Its art is in whichever copy won: one inside an addon (Libs\FrogLib), or FrogLib on its own.
