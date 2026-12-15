@@ -1,5 +1,13 @@
 # FrogLib
 
+## 1.29.0
+
+For XIVPlates 0.6.3: enemy players in class colours in battlegrounds too, and crowd control clear of the threat text. Both asked for on its CurseForge page.
+
+- Color (module 5): Color.Unit's rules can carry hidden = true (with class): where the game hides a player's class (battlegrounds, arenas), the game's colour for it all the same, as r, g, b that only a widget's colour setter may take, and true after them (plain r, g, b alone, should the game hand the colour back plain). Without it, as before, a hidden class goes on to the reaction colours (so enemy players were hostile red there).
+- Gauge (module 6): gauge:SetHiddenColor(r, g, b) paints such a colour: handed as it is to the fill, its ends and the spark, as nothing may be worked out from it, so the line style's core isn't lightened and its glow (a gradient the game won't make from a hidden colour) is off until the next SetColor. A relayout (new height, style, texture) paints it again.
+- Plates (module 10): PlaceAuras(..., side, before): given before (a region of the skin's), crowd control's right edge goes on that region's, so the list grows leftward. No offset there, so the region carries the skin's scale (a bigger target plate) and LossOfControlFrame's own scale (Blizzard's aura scale) doesn't move it.
+
 ## 1.28.0
 
 For FrogFish's and Kit's game settings, and the arrow LevelRoute and Lorebound's quest tracking follow.

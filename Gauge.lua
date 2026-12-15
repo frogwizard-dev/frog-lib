@@ -4,9 +4,9 @@
 -- party list's: a flat bar with square ends in a one-pixel light border over a dark track. Gauges keep their methods
 -- in this part's tables, so a newer copy's apply.
 
-local Gauge = FrogLib:Module("Gauge", 5) -- 2: incoming heals; 3: an unchanged colour isn't painted again;
+local Gauge = FrogLib:Module("Gauge", 6) -- 2: incoming heals; 3: an unchanged colour isn't painted again;
 -- 4: "pale" style, lost health draining (EnableLag); 5: an unchanged shield colour isn't painted again, caps
--- given their alpha, gradient colours made once
+-- given their alpha, gradient colours made once; 6: SetHiddenColor
 if not Gauge then return end
 
 local WHITE = "Interface\\Buttons\\WHITE8X8"
@@ -134,6 +134,10 @@ end
 -- Its colour painted again, changed or not: the style and height decide how it's drawn, and a new
 -- fill texture may not carry the old one's.
 local function Repaint(gauge)
+    if gauge.hiding then
+        gauge:SetHiddenColor(unpack(gauge.hiddenColor))
+        return
+    end
     if not gauge.color then return end
     gauge.repaint = true
     gauge:SetColor(unpack(gauge.color))
@@ -268,8 +272,13 @@ end
 -- update, so the same colour again is left as it is.
 function Methods:SetColor(r, g, b)
     local color = self.color
-    if color and not self.repaint and color[1] == r and color[2] == g and color[3] == b then return end
+    if color and not self.repaint and not self.hiding and color[1] == r and color[2] == g and color[3] == b then return end
     self.repaint = nil
+    if self.hiding then
+        self.hiding = nil
+        self.glowTop:SetAlpha(1)
+        self.glowBottom:SetAlpha(1)
+    end
     if color then
         color[1], color[2], color[3] = r, g, b
     else
@@ -294,6 +303,25 @@ function Methods:SetColor(r, g, b)
     self.glowTop:SetGradient("VERTICAL", near, far)
     self.glowBottom:SetGradient("VERTICAL", far, near)
     self.spark:SetVertexColor(r + (1 - r) * 0.6, g + (1 - g) * 0.6, b + (1 - b) * 0.6, 0.9)
+end
+
+-- A colour the game hides (Color.Unit's for a hidden class: secret r, g, b): handed as it is to the fill, its ends and
+-- the spark, as nothing may be worked out from it. So the line style's core isn't lightened, and the glow (a
+-- gradient, which the game won't make from a hidden colour) is off until the next SetColor. Kept for a repaint.
+function Methods:SetHiddenColor(r, g, b)
+    local kept = self.hiddenColor
+    if kept then
+        kept[1], kept[2], kept[3] = r, g, b
+    else
+        self.hiddenColor = { r, g, b }
+    end
+    self.hiding = true
+    self.bar:SetStatusBarColor(r, g, b)
+    self.startCap:SetVertexColor(r, g, b, 1)
+    self.endCap:SetVertexColor(r, g, b, 1)
+    self.spark:SetVertexColor(r, g, b, 0.9)
+    self.glowTop:SetAlpha(0)
+    self.glowBottom:SetAlpha(0)
 end
 
 -- Values may be secret; StatusBar setters accept them directly. With the lag on, the fill moves at once and the lag

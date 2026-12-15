@@ -4,13 +4,14 @@
 -- hit-test its health bar, or the skin's own click area), its cast bar and auras showing through round the skin's
 -- bar, as its code copes with secret values.
 
-local Plates = FrogLib:Module("Plates", 9) -- 2: crisp cast bar spell names; each plate hears only its own
+local Plates = FrogLib:Module("Plates", 10) -- 2: crisp cast bar spell names; each plate hears only its own
 -- events; your group's plates (skin.party); Blizzard's auras put back when a plate is handed back; 3: see CHANGELOG
 -- (enemy or not decided again, your quests only, no threat colours alone, less work per plate); 4: the threat
 -- report's lines wait for the end of combat; 5: friendly name plates (skin.names, plate.nameOnly); 6: their health
 -- too if the skin asks (skin.nameBars); 7: aura game settings written only at logout (taint); 8: NoteThreat;
 -- 9: the click area round the skin's look (skin.clickArea), the threat gap on a 0.3 s animation (skin.gapText: an
--- update of its own), the report's snapshot kept raw, no aura game settings written in combat
+-- update of its own), the report's snapshot kept raw, no aura game settings written in combat; 10: crowd control
+-- before the bar (PlaceAuras' before)
 if not Plates then return end
 
 local issecret, Safe = FrogLib.issecret, FrogLib.Safe
@@ -443,8 +444,11 @@ local function PutBackAuras(unitFrame, auras)
 end
 
 -- The aura row `up` above the bar: your debuffs from its left end (or centred), stealable buffs over
--- its right end, crowd control `side` past it. Blizzard pins some back in UpdateAnchors (see Hook).
-function Plates.PlaceAuras(unitFrame, bar, shown, up, centred, side)
+-- its right end, crowd control `side` past it; or, given `before` (a region), crowd control's right edge on that
+-- region's, growing leftward as Blizzard sizes the list to its icons. No offset there, so the skin's own region
+-- carries its scale (a bigger target plate) and LossOfControlFrame's own scale changes nothing. Blizzard pins some
+-- back in UpdateAnchors (see Hook).
+function Plates.PlaceAuras(unitFrame, bar, shown, up, centred, side, before)
     local auras = unitFrame and unitFrame.AurasFrame
     if not auras then return end
     auras:SetIgnoreParentAlpha(shown)
@@ -467,9 +471,14 @@ function Plates.PlaceAuras(unitFrame, bar, shown, up, centred, side)
         auras.BuffListFrame:SetPoint("BOTTOMRIGHT", bar, "TOPRIGHT", 0, up)
     end
     for _, key in ipairs(CONTROL_LISTS) do
-        if auras[key] then
-            auras[key]:ClearAllPoints()
-            auras[key]:SetPoint("LEFT", bar, "RIGHT", side or 5, 0)
+        local list = auras[key]
+        if list then
+            list:ClearAllPoints()
+            if before then
+                list:SetPoint("RIGHT", before, "RIGHT")
+            else
+                list:SetPoint("LEFT", bar, "RIGHT", side or 5, 0)
+            end
         end
     end
 end

@@ -2,8 +2,8 @@
 -- tables; the functions return r, g, b. Anything the game keeps secret (a class, a reaction,
 -- whether a mob is tapped) is never tested: that rule doesn't apply, and the next one does.
 
-local Color = FrogLib:Module("Color", 4) -- 2: secret checks first; 3: the game's class colours kept;
--- 4: XIV HP green and power names/colours (XIVPlayer, XIVParty)
+local Color = FrogLib:Module("Color", 5) -- 2: secret checks first; 3: the game's class colours kept;
+-- 4: XIV HP green and power names/colours (XIVPlayer, XIVParty); 5: a hidden class's colour (Unit, rules.hidden)
 if not Color then return end
 
 local issecret, Safe = FrogLib.issecret, FrogLib.Safe
@@ -83,8 +83,18 @@ local function RGB(color)
     return nil
 end
 
+-- The game's colour for a class it hides (a secret token, which C_ClassColor still takes), as secret as the token.
+-- Run in a pcall: any failure (no colour, an older client) is an error there, as nothing from it may be tested.
+local function HiddenRGB(class)
+    local color = C_ClassColor.GetClassColor(class)
+    return color.r, color.g, color.b
+end
+
 -- The first rule (each a colour) that applies: tapped (by someone else), offline (players), class
 -- (true: a player's), then hostile, neutral or friendly by reaction; fallback when none can be told.
+-- hidden (with class): where the game hides a player's class (battlegrounds, arenas), its colour all the same: when
+-- that's hidden too, r, g, b that only a widget's colour setter may take (nothing added up, compared or tested), and
+-- true after them. Without it a hidden class goes on to the reaction colours.
 function Color.Unit(unit, rules)
     if rules.tapped and Safe(UnitIsTapDenied(unit)) then return RGB(rules.tapped) end
     if rules.offline and Safe(UnitIsConnected(unit)) == false then
@@ -94,6 +104,11 @@ function Color.Unit(unit, rules)
         local _, class = UnitClass(unit)
         local r, g, b = Color.Class(class)
         if r then return r, g, b end
+        if rules.hidden and issecret(class) and C_ClassColor and C_ClassColor.GetClassColor then
+            local ok, hiddenR, hiddenG, hiddenB = pcall(HiddenRGB, class)
+            if ok and issecret(hiddenR) then return hiddenR, hiddenG, hiddenB, true end
+            if ok and type(hiddenR) == "number" then return hiddenR, hiddenG, hiddenB end
+        end
     end
     local reaction = Safe(UnitReaction(unit, "player"))
     if type(reaction) == "number" then
