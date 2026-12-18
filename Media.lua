@@ -3,8 +3,9 @@
 -- game's own, EllesmereUI's and anything shared through LibSharedMedia, built fresh each time.
 
 local ADDON = ...
-local Media = FrogLib:Module("Media", 6) -- 2: Usable; 3: the "SHADOW" outline; 4: ForClient; 5: SetNameFont,
--- one retry timer per font string; 6: the Frog bar textures (Media\Bars), Bar and Fix, MicroArt (Media\Micro)
+local Media = FrogLib:Module("Media", 7) -- 2: Usable; 3: the "SHADOW" outline; 4: ForClient; 5: SetNameFont,
+-- one retry timer per font string; 6: the Frog bar textures (Media\Bars), Bar and Fix, MicroArt (Media\Micro);
+-- 7: Current (EllesmereUI's renamed fonts)
 if not Media then return end
 
 local GROUPS = { "Bundled", "Frog", "Blizzard", "EllesmereUI", "Shared media" }
@@ -154,6 +155,17 @@ local function FromMissingAddOn(path)
     return addon ~= nil and not FrogLib.Loaded(addon)
 end
 
+-- EllesmereUI 10.1 renamed its fonts and dropped the old files (Expressway.TTF is EUI Highway.ttf now), so a path
+-- written in an addon or saved in its settings before then names nothing. EllesmereUI's CurrentFontPath turns
+-- such a path into the file's current one; an older EllesmereUI has neither the function nor the new files.
+function Media.Current(path)
+    if type(path) ~= "string" or not path:find("EllesmereUI", 1, true) then return path end
+    local current = _G.EllesmereUI and _G.EllesmereUI.CurrentFontPath
+    if type(current) ~= "function" then return path end
+    local ok, worked = pcall(current, path)
+    return (ok and type(worked) == "string") and worked or path
+end
+
 -- False for a file inside an addon that isn't loaded (FrogUI's textures without FrogUI).
 function Media.Usable(path)
     return type(path) == "string" and not FromMissingAddOn(path)
@@ -172,8 +184,10 @@ local KNOWN = {
     ["michroma.ttf"] = {},
     ["sourcesans3.ttf"] = { cyrillic = true },
     ["xiv.ttf"] = { cyrillic = true }, -- M PLUS 1p: some Chinese, too little to rely on
-    ["expressway.ttf"] = { cyrillic = true }, -- EllesmereUI's
+    ["expressway.ttf"] = { cyrillic = true }, -- EllesmereUI's, before 10.1
     ["expressway bold.ttf"] = { cyrillic = true },
+    ["eui highway.ttf"] = { cyrillic = true }, -- the same since 10.1
+    ["eui highway black.ttf"] = { cyrillic = true },
 }
 local SCRIPT = ({ ruRU = "cyrillic", koKR = "korean", zhCN = "chinese", zhTW = "chinese" })[GetLocale()]
 
@@ -279,11 +293,13 @@ end
 function Instance:SetNameFont(fontString, path, size, outline)
     if not fontString then return end
     if type(path) ~= "string" or FromMissingAddOn(path) then return self:SetFont(fontString, path, size, outline) end
+    local wanted = path .. "|" .. size .. "|" .. (outline or "")
+    path = Media.Current(path)
     local flags = Shadow(fontString, outline)
     local family = Family(path, size, flags)
     if not family then return self:SetFont(fontString, path, size, outline) end
     local font = FontState(fontString)
-    font.wanted, font.retry = path .. "|" .. size .. "|" .. (outline or ""), nil
+    font.wanted, font.retry = wanted, nil
     local r, g, b, a = fontString:GetTextColor()
     local justifyH, justifyV = fontString:GetJustifyH(), fontString:GetJustifyV()
     local sr, sg, sb, sa = fontString:GetShadowColor()
@@ -302,8 +318,8 @@ end
 function Instance:SetFont(fontString, path, size, outline)
     if not fontString then return end
     local wanted = path .. "|" .. size .. "|" .. (outline or "") -- what was asked for (StatSheet reads it)
-    local fallback = self.opts.fallbackFont
-    path = Media.ForClient(path, fallback)
+    local fallback = Media.Current(self.opts.fallbackFont)
+    path = Media.ForClient(Media.Current(path), fallback)
     fallback = Media.ForClient(fallback)
     outline = Shadow(fontString, outline)
     local font = FontState(fontString)

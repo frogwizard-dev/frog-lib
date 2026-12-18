@@ -3,13 +3,13 @@
 -- up here each time, so a newer copy of FrogLib's apply to it, and an addon can add its own fields.
 -- A control's setting is get and set functions, or a settings table and a key in it.
 
-local UI = FrogLib:Module("UI", 12) -- 2: "Drop shadow" among the outlines; 3: UI.Column, sidebar windows;
+local UI = FrogLib:Module("UI", 13) -- 2: "Drop shadow" among the outlines; 3: UI.Column, sidebar windows;
 -- 4: a search box on tabbed windows; 5: controls bound to a settings table and key; 6: pages built when
 -- first shown; 7: the aura picker's refusal in combat shown on screen (Util.Warn), not in chat;
 -- 8: a sidebar window's search opens the closed sections its hits are in; 9: its list scrolls, page
 -- scroll bars only when there's more to see; 10: scroll lists with taller rows;
 -- 11: wopts.news, a What's new page (FrogLib News); 12: numbers typed into steppers, sliders and pairs, and
--- UI.Position (a frame's place as x and y)
+-- UI.Position (a frame's place as x and y); 13: a font dropdown ticks an EllesmereUI font saved by its old name
 if not UI then return end
 
 UI.Controls = UI.Controls or {}
@@ -238,6 +238,12 @@ function Controls.Dropdown(kit, parent, text, groups, get, set)
     control:SetSize(column + width + 20, 26)
     Controls.Label(kit, control, text, "GameFontHighlight"):SetPoint("LEFT", 4, 0)
     local dropdown = CreateFrame("DropdownButton", nil, control, "WowStyle1DropdownTemplate")
+    -- The saved value is the one listed, or an EllesmereUI font saved under its name before EllesmereUI 10.1.
+    local function Picked(saved, path)
+        if saved == path then return true end
+        local Media = FrogLib.Media
+        return Media ~= nil and Media.Current ~= nil and Media.Current(saved) == path
+    end
     dropdown:SetWidth(width)
     dropdown:SetPoint("LEFT", column, 0)
     dropdown:SetupMenu(function(_, root)
@@ -247,7 +253,7 @@ function Controls.Dropdown(kit, parent, text, groups, get, set)
         for _, group in ipairs(all) do
             if group.title then root:CreateTitle(group.title) end
             for _, item in ipairs(group.items) do
-                root:CreateRadio(item.name, function() return get() == item.path end, function()
+                root:CreateRadio(item.name, function() return Picked(get(), item.path) end, function()
                     set(item.path)
                     Refresh(kit)
                 end)

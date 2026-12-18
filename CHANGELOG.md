@@ -1,5 +1,12 @@
 # FrogLib
 
+## 1.30.0
+
+For StatSheet 0.8.6, XIVExp, XIVPlayer, XIVTarget and FrogUI: EllesmereUI 10.1 renamed its fonts.
+
+- Media (module 7): EllesmereUI 10.1 renamed its bundled fonts and dropped the old files (Expressway.TTF is EUI Highway.ttf now, Expressway Bold.ttf EUI Highway Black.ttf), so every addon whose default or saved font named Expressway drew in its fallback instead. SetFont and SetNameFont now hand an EllesmereUI path to EllesmereUI's own CurrentFontPath, which gives the file's current name (an older EllesmereUI, which still has the old files, lacks it, and the path is used as it is). Nothing saved is rewritten, and Wanted still gives the path as asked for. New Media.Current(path) does the same for an addon's own use. The renamed faces have all 66 Russian letters, as Expressway did, so a Russian client keeps them.
+- UI (module 13): a font dropdown ticks the font a setting holds when it was saved under EllesmereUI's old name, where it ticked nothing.
+
 ## 1.29.0
 
 For XIVPlates 0.6.3: enemy players in class colours in battlegrounds too, and crowd control clear of the threat text. Both asked for on its CurseForge page.
