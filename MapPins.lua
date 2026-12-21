@@ -41,12 +41,16 @@
 -- it shows. The mouse hovers those pins through the watcher too (their scripts are moved aside as they're made), so
 -- of pins that overlap, the one whose middle is nearest wins, where the game would give the top one.
 --
+-- OpenMap (another addon) draws its stitched world as frames on the same canvas, up to a level its API gives
+-- (OpenMapAPI.ArtTopLevel): while its map shows, a set's layer sits above that, else at the level asked for. Only
+-- OpenMap's API is read; the layer is our own frame.
+--
 -- A change of map comes as several of the map's calls in a row (its size, the map, its overlays refreshing all
 -- providers): the pins are only drawn again when the map, the canvas's size or the addon's data (Refresh) changed,
 -- and always the first time after the map opens. Nothing is drawn, and no map news passed on, while it's hidden.
 
-local MapPins = FrogLib:Module("MapPins", 3) -- 2: the gamepad's soft cursor hovers pins (pad = true); Tip; 3: the
--- mouse hovers those pins through the same watcher, nearest middle first
+local MapPins = FrogLib:Module("MapPins", 4) -- 2: the gamepad's soft cursor hovers pins (pad = true); Tip; 3: the
+-- mouse hovers those pins through the same watcher, nearest middle first; 4: over OpenMap's stitched map
 if not MapPins then return end
 
 local Set = {}
@@ -76,6 +80,23 @@ end
 
 local padPins = {} -- [pin] = its set, for the pins of sets the watcher hovers (pad = true)
 
+-- The layer's level: the map's own for the set's pins, or above OpenMap's stitched art while that shows.
+local function Lift(self)
+    local level = self.baseLevel
+    local api = OpenMapAPI
+    if api and api.IsStitched and api.ArtTopLevel then
+        local stitchedOk, stitched = pcall(api.IsStitched)
+        local topOk, top = pcall(api.ArtTopLevel)
+        if stitchedOk and stitched and topOk and type(top) == "number" and top + 2 > level then level = top + 2 end
+    end
+    if self.layer:GetFrameLevel() == level then return end
+    self.layer:SetFrameLevel(level)
+    for kind, pool in pairs(self.pools) do -- the pins drawn already, with it
+        local raise = math.max(0, self.kinds[kind].raise or 1)
+        for i = 1, pool.used do pool[i]:SetFrameLevel(level + raise) end
+    end
+end
+
 local function Anchor(frame, canvas, width, height, scale)
     frame:ClearAllPoints()
     if frame.mapScreen then
@@ -95,7 +116,6 @@ function Set:Add(kind, x, y, data)
     local frame = pool[pool.used]
     if not frame then
         frame = spec.Create(self.layer)
-        frame:SetFrameLevel(self.layer:GetFrameLevel() + math.max(0, spec.raise or 1))
         frame.mapScreen = spec.screen and true or false
         if self.spec.pad and frame:GetScript("OnEnter") then
             -- Hovered by the watcher alone. The pin keeps its mouse motion, so what's under it isn't hovered.
@@ -115,6 +135,7 @@ function Set:Add(kind, x, y, data)
         pool[pool.used] = frame
     end
     frame.mapX, frame.mapY = x, y
+    frame:SetFrameLevel(self.layer:GetFrameLevel() + math.max(0, spec.raise or 1)) -- (the layer's can change: Lift)
     if spec.Setup then spec.Setup(frame, data) end
     Anchor(frame, Canvas(self.layer))
     frame:Show()
@@ -358,6 +379,7 @@ local function Draw(self)
     if not (map and map:IsShown()) then return end
     local mapID = map:GetMapID()
     local width, height = map:GetCanvas():GetSize()
+    Lift(self) -- (each time: OpenMap's art is built over several frames after the map first opens)
     if mapID == self.drawnMap and width == self.drawnWidth and height == self.drawnHeight
         and self.drawnData == self.data then
         return
@@ -395,7 +417,8 @@ local function Build(self)
     layer:SetAllPoints()
     -- One below the level the map gives that kind of its own pins (only read), so a pin's raise of 1 is that level.
     local ok, level = pcall(function() return map:GetPinFrameLevelsManager():GetValidFrameLevel(self.spec.level) end)
-    layer:SetFrameLevel((ok and type(level) == "number" and level or 2000) - 1)
+    self.baseLevel = (ok and type(level) == "number" and level or 2000) - 1
+    layer:SetFrameLevel(self.baseLevel)
     self.layer = layer
     local spec, set = self.spec, self
     local provider = CreateFromMixins(MapCanvasDataProviderMixin)
@@ -407,6 +430,11 @@ local function Build(self)
     end
     provider.OnCanvasScaleChanged = function() Rescale(set) end
     provider.OnCanvasSizeChanged = function() Draw(set) end
+    -- OpenMap's map on or off while ours are drawn (its menu, or a map it doesn't stitch): the layer follows.
+    local api = OpenMapAPI
+    if api and api.RegisterCallback then
+        pcall(api.RegisterCallback, set, "OpenMap_StitchedChanged", function() Lift(set) end)
+    end
     provider.OnShow = function()
         Forget(set)
         if spec.OnShow then spec.OnShow() end

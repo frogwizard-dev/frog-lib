@@ -3,13 +3,14 @@
 -- up here each time, so a newer copy of FrogLib's apply to it, and an addon can add its own fields.
 -- A control's setting is get and set functions, or a settings table and a key in it.
 
-local UI = FrogLib:Module("UI", 13) -- 2: "Drop shadow" among the outlines; 3: UI.Column, sidebar windows;
+local UI = FrogLib:Module("UI", 14) -- 2: "Drop shadow" among the outlines; 3: UI.Column, sidebar windows;
 -- 4: a search box on tabbed windows; 5: controls bound to a settings table and key; 6: pages built when
 -- first shown; 7: the aura picker's refusal in combat shown on screen (Util.Warn), not in chat;
 -- 8: a sidebar window's search opens the closed sections its hits are in; 9: its list scrolls, page
 -- scroll bars only when there's more to see; 10: scroll lists with taller rows;
 -- 11: wopts.news, a What's new page (FrogLib News); 12: numbers typed into steppers, sliders and pairs, and
--- UI.Position (a frame's place as x and y); 13: a font dropdown ticks an EllesmereUI font saved by its old name
+-- UI.Position (a frame's place as x and y); 13: a font dropdown ticks an EllesmereUI font saved by its old name;
+-- 14: Escape's handler is Util's (Util 7)
 if not UI then return end
 
 UI.Controls = UI.Controls or {}
@@ -1035,46 +1036,6 @@ local function WithNews(pages, addon, label)
     return all
 end
 
--- Escape closes a window by a key handler of its own, not UISpecialFrames: with our name on that list,
--- Blizzard's pass closing windows read it and ran as ours for each window after it. Every other key goes on to
--- the game. Keys are only taken out of combat, where the window can be told to pass them on first (that call is
--- restricted in a fight); a window first shown in a fight takes them once it ends. Caught in a fight while not passing
--- keys on (a fight starting in the frame after an Escape), it stops taking keys till then rather than swallow every
--- one: EnableKeyboard is only blocked on protected frames.
-local function EscapeCloses(window)
-    local passing, set = false, false
-    local function TakeKeys()
-        if InCombatLockdown() then
-            if not passing and set then
-                window:EnableKeyboard(false)
-                set = false
-            end
-            window:RegisterEvent("PLAYER_REGEN_ENABLED")
-            return
-        end
-        window:UnregisterEvent("PLAYER_REGEN_ENABLED")
-        if not passing then
-            window:SetPropagateKeyboardInput(true)
-            passing = true
-        end
-        if set then return end
-        set = true
-        window:EnableKeyboard(true)
-        window:SetScript("OnKeyDown", function(self, key)
-            if key ~= "ESCAPE" or InCombatLockdown() then return end
-            self:SetPropagateKeyboardInput(false) -- this Escape is ours: no game menu after it
-            passing = false
-            self:Hide()
-            C_Timer.After(0, TakeKeys)
-        end)
-    end
-    window:SetScript("OnEvent", function(self, event)
-        if event == "PLAYER_REGEN_ENABLED" then TakeKeys() end
-    end)
-    window:HookScript("OnShow", TakeKeys)
-    if window:IsShown() then TakeKeys() end
-end
-
 -- A movable settings window with a row of tabs: frame, contents. pages = { { key, label, build(content) } },
 -- each built the first time it shows; wopts: tabWidth (100), tabGap (4), fitTabs, scroll, onSelect(key),
 -- search (false: none), sidebar, news, newsLabel.
@@ -1092,7 +1053,7 @@ function Controls.Window(kit, globalName, title, width, height, pages, wopts)
     window:SetScript("OnDragStart", window.StartMoving)
     window:SetScript("OnDragStop", window.StopMovingOrSizing)
     Controls.Label(kit, window, title):SetPoint("TOP", 0, -5)
-    EscapeCloses(window)
+    FrogLib.Util.EscapeCloses(window)
     -- wopts.sidebar: a searchable list down the left instead of tabs; { heading = "Bars" } among the
     -- pages heads the ones after it.
     if wopts.sidebar then return SidebarWindow(kit, window, width, pages, wopts) end

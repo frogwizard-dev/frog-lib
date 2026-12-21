@@ -1,7 +1,7 @@
 -- FrogLib Util: small things every addon needs.
 
-local Util = FrogLib:Module("Util", 6) -- 2: Knows; 3: Say, Warn, printing waits out combat; 4: Pattern, GamepadUI;
--- 5: SpellIDTooltips; 6: Say writes to the chat frame itself, not through print()
+local Util = FrogLib:Module("Util", 7) -- 2: Knows; 3: Say, Warn, printing waits out combat; 4: Pattern, GamepadUI;
+-- 5: SpellIDTooltips; 6: Say writes to the chat frame itself, not through print(); 7: EscapeCloses (from UI)
 if not Util then return end
 
 local BANK = Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player
@@ -133,6 +133,46 @@ function Util.Warn(text)
     else
         FrogLib.Util.Say(text)
     end
+end
+
+-- Escape closes a window by a key handler of its own, not UISpecialFrames: with our name on that list,
+-- Blizzard's pass closing windows read it and ran as ours for each window after it. Every other key goes on to
+-- the game. Keys are only taken out of combat, where the window can be told to pass them on first (that call is
+-- restricted in a fight); a window first shown in a fight takes them once it ends. Caught in a fight while not passing
+-- keys on (a fight starting in the frame after an Escape), it stops taking keys till then rather than swallow every
+-- one: EnableKeyboard is only blocked on protected frames. The window's OnEvent and OnKeyDown are its.
+function Util.EscapeCloses(window)
+    local passing, set = false, false
+    local function TakeKeys()
+        if InCombatLockdown() then
+            if not passing and set then
+                window:EnableKeyboard(false)
+                set = false
+            end
+            window:RegisterEvent("PLAYER_REGEN_ENABLED")
+            return
+        end
+        window:UnregisterEvent("PLAYER_REGEN_ENABLED")
+        if not passing then
+            window:SetPropagateKeyboardInput(true)
+            passing = true
+        end
+        if set then return end
+        set = true
+        window:EnableKeyboard(true)
+        window:SetScript("OnKeyDown", function(self, key)
+            if key ~= "ESCAPE" or InCombatLockdown() then return end
+            self:SetPropagateKeyboardInput(false) -- this Escape is ours: no game menu after it
+            passing = false
+            self:Hide()
+            C_Timer.After(0, TakeKeys)
+        end)
+    end
+    window:SetScript("OnEvent", function(self, event)
+        if event == "PLAYER_REGEN_ENABLED" then TakeKeys() end
+    end)
+    window:HookScript("OnShow", TakeKeys)
+    if window:IsShown() then TakeKeys() end
 end
 
 -- "Spell ID: 123" on aura and spell tooltips, so adding a spell to a list is "hover, read, type". Each addon passes a

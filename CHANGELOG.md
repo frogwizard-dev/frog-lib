@@ -1,5 +1,13 @@
 # FrogLib
 
+## 1.31.0
+
+For Lorebound 0.3.24: its world map "!" and tracked quests' markers were hidden under OpenMap's stitched map, and its windows closed on Escape through UISpecialFrames.
+
+- MapPins (module 4): while OpenMap's stitched map shows, a set's pins sit above its art (the level OpenMapAPI.ArtTopLevel gives), and back at the map's own pin level when it doesn't. They follow OpenMap's switch between its map and Blizzard's (its OpenMap_StitchedChanged callback), and its art being built after the map first opens. Only OpenMap's API is read.
+- Util (module 7): new Util.EscapeCloses(window), moved out of UI so an addon without UI can use it: Escape closes a window of ours by its own key handler instead of UISpecialFrames, whose closing pass runs every window after our name as ours. Lorebound's journal and share window use it.
+- UI (module 14): settings windows use Util.EscapeCloses; nothing else changes.
+
 ## 1.30.0
 
 For StatSheet 0.8.6, XIVExp, XIVPlayer, XIVTarget and FrogUI: EllesmereUI 10.1 renamed its fonts.
