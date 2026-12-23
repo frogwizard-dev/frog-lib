@@ -1,5 +1,12 @@
 # FrogLib
 
+## 1.32.0
+
+For XIVParty 0.2.6: buffs picked to show first, or never, on the party list (asked for on its CurseForge page), and XIVPlayer 0.12.1.
+
+- Ranks (new, module 1): every class buff with more than one spell ID (its ranks and same-named variants within a class, 425 of them), made from the game's spell tables by _tools/make_ranks.py. Ranks.Of(spellID) gives all of a buff's IDs, Ranks.Set(list) a set of every rank of every listed spell, for an AuraContainer's spell-ID filters: a list made from your rank of Rejuvenation then covers another druid's, and yours after the next rank. The data is one string, searched when a list is built and never turned into tables.
+- UI (module 15): new UI.SpellList, XIVPlayer's buff list editor moved in so XIVParty can use it too: a spell ID box (the name shows under it) with Add ID, "Pick from my current buffs", and the list with X, and Up and Dn when the list is ordered. Its picker opens beside a window, or beside the one a function gives.
+
 ## 1.31.0
 
 For Lorebound 0.3.24: its world map "!" and tracked quests' markers were hidden under OpenMap's stitched map, and its windows closed on Escape through UISpecialFrames.

@@ -3,14 +3,14 @@
 -- up here each time, so a newer copy of FrogLib's apply to it, and an addon can add its own fields.
 -- A control's setting is get and set functions, or a settings table and a key in it.
 
-local UI = FrogLib:Module("UI", 14) -- 2: "Drop shadow" among the outlines; 3: UI.Column, sidebar windows;
+local UI = FrogLib:Module("UI", 15) -- 2: "Drop shadow" among the outlines; 3: UI.Column, sidebar windows;
 -- 4: a search box on tabbed windows; 5: controls bound to a settings table and key; 6: pages built when
 -- first shown; 7: the aura picker's refusal in combat shown on screen (Util.Warn), not in chat;
 -- 8: a sidebar window's search opens the closed sections its hits are in; 9: its list scrolls, page
 -- scroll bars only when there's more to see; 10: scroll lists with taller rows;
 -- 11: wopts.news, a What's new page (FrogLib News); 12: numbers typed into steppers, sliders and pairs, and
 -- UI.Position (a frame's place as x and y); 13: a font dropdown ticks an EllesmereUI font saved by its old name;
--- 14: Escape's handler is Util's (Util 7)
+-- 14: Escape's handler is Util's (Util 7); 15: UI.SpellList (an editable list of spells, from XIVPlayer)
 if not UI then return end
 
 UI.Controls = UI.Controls or {}
@@ -610,6 +610,109 @@ function Controls.AuraPicker(kit, owner, kind, onAdd, say)
     if #items == 0 then say("You have no " .. kind .. " right now.") end
     picker:Show()
     return picker
+end
+
+-- A list of spells to edit, placed down a page by `place` (a UI.Placer): a box to type a spell ID into (its name
+-- shows under it) with an Add ID button, a "Pick from my current <kind>" button (UI.AuraPicker beside opts.owner),
+-- and a scroll list of the spells, each with X to remove it (and Up and Dn while opts.ordered() is true).
+-- opts: list() gives the list of spell IDs, edited in place; kind "buffs" or "debuffs"; owner (the window the
+-- picker opens beside, or a function giving it); height of the list (130); say(text) for messages; changed()
+-- after every change (the kit's refresh when there's none); ordered() (never, when there's none). Returns a
+-- control with .Refresh() (when list() may give another list) and .box (the ID box).
+function Controls.SpellList(kit, page, place, opts)
+    local control = {}
+    local list = Controls.ScrollList(kit, page, 400, opts.height or 130)
+    local function Changed()
+        control.Refresh()
+        if opts.changed then opts.changed() else Refresh(kit) end
+    end
+    local function Add(spellID)
+        spellID = tonumber(spellID)
+        if not spellID then return end
+        if not Controls.SpellInfo(kit, spellID) then
+            opts.say("No spell with ID " .. tostring(spellID))
+            return
+        end
+        local spellIDs = opts.list()
+        for _, listed in ipairs(spellIDs) do
+            if listed == spellID then return end
+        end
+        table.insert(spellIDs, spellID)
+        Changed()
+    end
+
+    local box = CreateFrame("EditBox", nil, page, "InputBoxTemplate")
+    box:SetSize(90, 20)
+    box:SetAutoFocus(false)
+    box:SetNumeric(true)
+    place(box, 22, 6)
+    local add = Controls.Button(kit, page, "Add ID", 70)
+    add:SetPoint("LEFT", box, "RIGHT", 6, 0)
+    local pick = Controls.Button(kit, page, "Pick from my current " .. opts.kind, 190)
+    pick:SetPoint("LEFT", add, "RIGHT", 6, 0)
+    local preview = Controls.Label(kit, page, "", "GameFontHighlightSmall")
+    place(preview, 20, 6)
+    box:SetScript("OnTextChanged", function(self)
+        preview:SetText(Controls.SpellInfo(kit, tonumber(self:GetText()) or 0) or "")
+    end)
+    box:SetScript("OnEnterPressed", function(self)
+        Add(self:GetText())
+        self:SetText("")
+        self:ClearFocus()
+    end)
+    box:SetScript("OnEscapePressed", box.ClearFocus)
+    add:SetScript("OnClick", function()
+        Add(box:GetText())
+        box:SetText("")
+    end)
+    local function Owner()
+        if type(opts.owner) == "function" then return opts.owner() end
+        return opts.owner
+    end
+    pick:SetScript("OnClick", function() Controls.AuraPicker(kit, Owner(), opts.kind, Add, opts.say) end)
+    page:HookScript("OnHide", function()
+        local owner = Owner()
+        local picker = owner and owner.frogPicker
+        if picker then picker:Hide() end
+    end)
+    place(list, (opts.height or 130) + 8)
+
+    function control.Refresh()
+        local spellIDs = opts.list()
+        local ordered = opts.ordered and opts.ordered() or false
+        Controls.FillList(kit, list, spellIDs, function(row, spellID, i)
+            local name, icon = Controls.SpellInfo(kit, spellID)
+            row.icon:SetTexture(icon or 134400)
+            row.text:SetText((name or "Unknown spell") .. " |cff888888(" .. spellID .. ")|r")
+            if not row.remove then
+                row.remove = Controls.Button(kit, row, "X", 24, 20)
+                row.remove:SetPoint("RIGHT", -2, 0)
+                row.down = Controls.Button(kit, row, "Dn", 36, 20)
+                row.down:SetPoint("RIGHT", row.remove, "LEFT", -2, 0)
+                row.up = Controls.Button(kit, row, "Up", 36, 20)
+                row.up:SetPoint("RIGHT", row.down, "LEFT", -2, 0)
+            end
+            row.up:SetShown(ordered)
+            row.down:SetShown(ordered)
+            row.up:SetEnabled(i > 1)
+            row.down:SetEnabled(i < #spellIDs)
+            row.remove:SetScript("OnClick", function()
+                table.remove(spellIDs, i)
+                Changed()
+            end)
+            row.up:SetScript("OnClick", function()
+                spellIDs[i], spellIDs[i - 1] = spellIDs[i - 1], spellIDs[i]
+                Changed()
+            end)
+            row.down:SetScript("OnClick", function()
+                spellIDs[i], spellIDs[i + 1] = spellIDs[i + 1], spellIDs[i]
+                Changed()
+            end)
+        end)
+    end
+    control.Refresh()
+    control.box = box
+    return control
 end
 
 -- Text templates (FrogLib.Text).

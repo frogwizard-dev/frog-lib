@@ -25,6 +25,7 @@
 	<Script file="Grid.lua"/>
 	<Script file="Sheet.lua"/>
 	<Script file="Auras.lua"/>
+	<Script file="Ranks.lua"/>
 	<Script file="ButtonSkin.lua"/>
 	<Script file="Combo.lua"/>
 	<Script file="Mover.lua"/>
